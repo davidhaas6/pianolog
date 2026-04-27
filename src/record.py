@@ -11,14 +11,13 @@ import constants
 logging.basicConfig(stream=sys.stdout, level=logging.DEBUG)
 
 class Recorder:
-
     def __init__(self, logfile, session_id=None):
         self.midiin = rtmidi.MidiIn()
-        self.session_id = session_id or str(uuid.uuid4().hex)[:16]
+        self.recorder_id = session_id or str(uuid.uuid4().hex)[:16]  # note: maybe we shouldn't store this idk
         self.filepath = logfile
         self.t_last_message = None
 
-        logging.info(f"Starting session {self.session_id}")
+        logging.info(f"Starting session {self.recorder_id}")
 
     def open(self):
         ports = self.midiin.get_ports()
@@ -61,7 +60,7 @@ class Recorder:
             mido_msg,
             dt,
             timestamp,
-            self.session_id
+            self.recorder_id
         ))
         self.t_last_message = timestamp
         logging.debug(f"dt: {dt:.3f}s -> ticks: {ticks}")
@@ -74,5 +73,5 @@ class Recorder:
 
 
 if __name__ == "__main__":
-    r = Recorder('data/sessions/sesh.jsonl')
+    r = Recorder('data/sessions/sesh2.jsonl')
     r.start()

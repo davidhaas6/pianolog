@@ -7,7 +7,7 @@ class MidiEvent:
     msg: mido.Message
     delta_sec: float
     unix_time: float
-    session_id: str
+    recorder_id: str
 
     def json(self):
         d = asdict(self)
