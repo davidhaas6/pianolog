@@ -7,17 +7,46 @@ import uuid
 import sys
 from models import MidiEvent
 import constants
+from queue import Queue
+import dataclasses
+
 
 logging.basicConfig(stream=sys.stdout, level=logging.DEBUG)
 
+
+@dataclasses.dataclass
+class RecorderCtx:
+    queue: Queue[MidiEvent]
+    recorder_id: str
+
+
+class MidiInputHandler:
+    def __init__(self):
+        pass
+
+    def __call__(self, event, context: RecorderCtx):
+        if not event:
+            return
+        
+        message, dt = event
+        timestamp = time.time()
+        if dt > 1_000: # TODO: refine
+            logging.warning(f"Large dt: {dt}")
+            ticks = 0
+        else:
+            ticks = mido.second2tick(dt, 480, mido.bpm2tempo(constants.RECORDING_TEMPO))
+        mido_msg = mido.Message.from_bytes(message)
+        mido_msg.time = ticks
+        event = MidiEvent(mido_msg, round(dt,6), timestamp, context.recorder_id)
+        context.queue.put(event)
+
+
 class Recorder:
-    def __init__(self, logfile):
+    def __init__(self):
         self.midiin = rtmidi.MidiIn()
         self.recorder_id = str(uuid.uuid4().hex)[:16]
-        self.filepath = logfile
         self.t_last_message = None
-
-        logging.info(f"Recording with ID {self.recorder_id}")
+        self.queue = Queue[MidiEvent]()
 
     def open(self):
         if self.midiin.is_port_open():
@@ -27,7 +56,7 @@ class Recorder:
         if not ports:
             logging.warning("No ports to open.")
             return False
-        logging.info(f"Opening port: {ports}")
+        logging.info(f"Opening port in {ports}")
         try:
             self.midiin.open_port()
         except rtmidi.RtMidiError as e:
@@ -35,47 +64,21 @@ class Recorder:
             return False
         return True
 
+    def stop(self):
+        self.midiin.cancel_callback()
+        self.midiin.close_port()
+
     def start(self):
         if not self.open():
             logging.warning("Could not open midi port.")
-            return
-        try:
-            while True:
-                msg = self.midiin.get_message()
-                self._process_message(msg)
-                time.sleep(0.001)
-        except KeyboardInterrupt:
-            self.midiin.close_port()
-    
-    def _process_message(self, msg):
-        if not msg:
             return False
-        
-        message, dt = msg
-        timestamp = time.time()
-        if dt > 1_000_000:
-            logging.warning(f"Large dt: {dt}")
-            ticks = 0
-        else:
-            ticks = mido.second2tick(dt, 480, mido.bpm2tempo(constants.RECORDING_TEMPO))
-        mido_msg = mido.Message.from_bytes(message)
-        mido_msg.time = ticks
-        self._save_event(MidiEvent(
-            mido_msg,
-            dt,
-            timestamp,
-            self.recorder_id
-        ))
-        self.t_last_message = timestamp
-        logging.debug(f"dt: {dt:.3f}s -> ticks: {ticks}")
+        handler = MidiInputHandler()
+        self.midiin.set_callback(handler, RecorderCtx(queue=self.queue, recorder_id=self.recorder_id))
+        logging.info(f"Recording with ID {self.recorder_id}")
         return True
-    
-    def _save_event(self, event: MidiEvent):
-        with open(self.filepath, "a") as f:
-            f.write("\n" + event.json())
-        
 
 
 if __name__ == "__main__":
-    r = Recorder('data/sessions/sesh2.jsonl')
+    r = Recorder()
     r.start()
+    r.stop()
