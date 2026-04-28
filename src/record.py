@@ -11,30 +11,34 @@ import constants
 logging.basicConfig(stream=sys.stdout, level=logging.DEBUG)
 
 class Recorder:
-    def __init__(self, logfile, session_id=None):
+    def __init__(self, logfile):
         self.midiin = rtmidi.MidiIn()
-        self.recorder_id = session_id or str(uuid.uuid4().hex)[:16]  # note: maybe we shouldn't store this idk
+        self.recorder_id = str(uuid.uuid4().hex)[:16]
         self.filepath = logfile
         self.t_last_message = None
 
-        logging.info(f"Starting session {self.recorder_id}")
+        logging.info(f"Recording with ID {self.recorder_id}")
 
     def open(self):
+        if self.midiin.is_port_open():
+            logging.warning("Port already open")
+            return True
         ports = self.midiin.get_ports()
+        if not ports:
+            logging.warning("No ports to open.")
+            return False
         logging.info(f"Opening port: {ports}")
         try:
-            self.midiin.open_port(0)
+            self.midiin.open_port()
         except rtmidi.RtMidiError as e:
             logging.error(f"Exception when opening port: {e}")
-            raise RuntimeError("No available ports")
+            return False
+        return True
 
     def start(self):
-        if not self.midiin.is_port_open():
-            if self.midiin.get_ports():
-                good = self.open()
-            else:
-                logging.warning("No available MIDI devices.")
-                return
+        if not self.open():
+            logging.warning("Could not open midi port.")
+            return
         try:
             while True:
                 msg = self.midiin.get_message()
