@@ -7,7 +7,7 @@ class Exporter:
         self.mid = mido.MidiFile()
         self.track = mido.MidiTrack()
         self.mid.tracks.append(self.track)
-        self.track.append(mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(RECORDING_TEMPO)))
+        self.track.append(mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(constants.RECORDING_TEMPO)))
         self.filepath = filepath
     
     def load(self, messages: List[mido.Message]):

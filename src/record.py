@@ -1,15 +1,15 @@
+import dataclasses
+import logging
+import sys
+import time
+import uuid
+from queue import Queue
+
 import mido
 import rtmidi
-import logging
-import time
-import json
-import uuid
-import sys
-from models import MidiEvent
-import constants
-from queue import Queue
-import dataclasses
 
+import constants
+from models import MidiEvent
 
 logging.basicConfig(stream=sys.stdout, level=logging.DEBUG)
 
@@ -27,17 +27,19 @@ class MidiInputHandler:
     def __call__(self, event, context: RecorderCtx):
         if not event:
             return
-        
+
         message, dt = event
         timestamp = time.time()
-        if dt > 1_000: # TODO: refine
+        if dt > 1_000:  # TODO: refine
             logging.warning(f"Large dt: {dt}")
             ticks = 0
         else:
             ticks = mido.second2tick(dt, 480, mido.bpm2tempo(constants.RECORDING_TEMPO))
         mido_msg = mido.Message.from_bytes(message)
         mido_msg.time = ticks
-        event = MidiEvent(mido_msg, round(dt,6), timestamp, context.recorder_id)
+        event = MidiEvent(
+            mido_msg, round(dt, 6), timestamp, context.recorder_id, uuid.uuid4().hex
+        )
         context.queue.put(event)
 
 
@@ -54,7 +56,7 @@ class Recorder:
             return True
         ports = self.midiin.get_ports()
         if not ports:
-            logging.warning("No ports to open.")
+            # logging.warning("No ports to open.")
             return False
         logging.info(f"Opening port in {ports}")
         try:
@@ -70,10 +72,12 @@ class Recorder:
 
     def start(self):
         if not self.open():
-            logging.warning("Could not open midi port.")
+            # logging.warning("Could not open midi port.")
             return False
         handler = MidiInputHandler()
-        self.midiin.set_callback(handler, RecorderCtx(queue=self.queue, recorder_id=self.recorder_id))
+        self.midiin.set_callback(
+            handler, RecorderCtx(queue=self.queue, recorder_id=self.recorder_id)
+        )
         logging.info(f"Recording with ID {self.recorder_id}")
         return True
 

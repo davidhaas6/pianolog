@@ -12,3 +12,5 @@ wheels/
 
 # project files
 *.jsonl
+*.sqlite
+*.sqlite3
