@@ -25,6 +25,7 @@ MIDI device -> daily JSONL capture -> rebuildable SQLite analytics -> validation
 - `src/record.py` owns RtMidi setup, callbacks, and queueing.
 - `src/models.py` defines the serialized `MidiEvent` shape.
 - `src/sessionizer/` rebuilds normalized sessions, notes, events, and practice rollups into SQLite.
+- `src/analyzer/` derives phrase attempts, tempo windows, and daily practice-quality metrics from normalized notes.
 - `src/sessionizer.validate_database()` verifies the rebuilt analytics artifact before downstream code trusts it.
 
 For the full flow and table responsibilities, see [`docs/architecture.md`](docs/architecture.md).
@@ -84,6 +85,13 @@ It also contains Datasette-friendly roll-up tables:
 - `daily_practice`: one row per Eastern calendar day from the first recorded practice date through today. Days without practice are included with zero counts and `NULL` session-specific values.
 - `weekly_practice`: one row per Eastern week, keyed by Monday `week_start_date`.
 - `practice_summary`: one `id = 'summary'` row with lifetime totals, averages, medians, streaks, best day, and last practice date.
+- `daily_practice_quality`: one row per tracked day with active playing time, scorable playing time, phrase-attempt count, and median tempo steadiness.
+
+And rebuild-time musical analysis tables:
+
+- `analysis_runs`: one row identifying the analyzer version and source rebuild.
+- `phrase_attempts`: continuous musical attempts segmented apart from drill pauses and restarts.
+- `tempo_windows`: local tempo and steadiness measurements inside phrase attempts.
 
 And two rebuild-metadata tables:
 
