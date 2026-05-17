@@ -197,7 +197,10 @@ def test_write_failure_cleans_up_candidate(tmp_path: Path, monkeypatch: pytest.M
     assert candidate_paths(db_path) == []
 
 
-@pytest.mark.parametrize("table", ["midi_events", "rebuild_sources"])
+@pytest.mark.parametrize(
+    "table",
+    ["midi_events", "rebuild_sources", "analysis_runs", "phrase_attempts", "tempo_windows"],
+)
 def test_validation_rejects_missing_required_table(table: str):
     conn = sqlite3.connect(":memory:")
     write_database(conn, [], [], [])
@@ -234,6 +237,16 @@ def test_validation_rejects_summary_totals_that_do_not_match_base_tables(tmp_pat
 
         with pytest.raises(ValueError, match="practice_summary totals"):
             validate_database(conn)
+
+
+def test_rebuild_writes_analysis_artifacts(tmp_path: Path):
+    with rebuilt_connection(tmp_path) as conn:
+        rebuild_id = conn.execute("SELECT rebuild_id FROM rebuild_status").fetchone()[0]
+        assert conn.execute(
+            "SELECT source_rebuild_id FROM analysis_runs"
+        ).fetchone() == (rebuild_id,)
+        assert conn.execute("SELECT COUNT(*) FROM phrase_attempts").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM daily_practice_quality").fetchone()[0] >= 1
 
 
 @pytest.mark.parametrize(

@@ -23,6 +23,12 @@ except ModuleNotFoundError:
     sys.path.append(str(Path(__file__).resolve().parents[1]))
     import constants
 
+try:
+    from src.analyzer import analyze
+except ModuleNotFoundError:
+    sys.path.append(str(Path(__file__).resolve().parents[2]))
+    from src.analyzer import analyze
+
 log = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = (constants.PROJECT_ROOT / "data" / "practice.sqlite3").resolve()
@@ -37,6 +43,10 @@ REQUIRED_TABLES = {
     "practice_summary",
     "rebuild_status",
     "rebuild_sources",
+    "analysis_runs",
+    "phrase_attempts",
+    "tempo_windows",
+    "daily_practice_quality",
 }
 
 
@@ -247,6 +257,7 @@ def init_db(conn: sqlite3.Connection):
 
         CREATE TABLE IF NOT EXISTS rebuild_status (
             id TEXT PRIMARY KEY,
+            rebuild_id TEXT NOT NULL,
             rebuilt_at_utc TEXT NOT NULL,
             input_path TEXT NOT NULL,
             session_gap_sec REAL NOT NULL,
@@ -270,6 +281,63 @@ def init_db(conn: sqlite3.Connection):
             last_event_at REAL
         );
 
+        CREATE TABLE IF NOT EXISTS analysis_runs (
+            id TEXT PRIMARY KEY,
+            analysis_version TEXT NOT NULL,
+            rebuilt_at_utc TEXT NOT NULL,
+            source_rebuild_id TEXT NOT NULL,
+            params_json TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS phrase_attempts (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            analysis_run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
+            started_at REAL NOT NULL,
+            ended_at REAL NOT NULL,
+            duration_sec REAL NOT NULL,
+            note_count INTEGER NOT NULL,
+            pitch_min INTEGER NOT NULL,
+            pitch_max INTEGER NOT NULL,
+            inferred_bpm REAL,
+            confidence REAL NOT NULL,
+            attempt_fingerprint TEXT NOT NULL,
+            attempt_kind TEXT NOT NULL,
+            excluded_boundary_gap_before_sec REAL,
+            excluded_boundary_gap_after_sec REAL
+        );
+
+        CREATE TABLE IF NOT EXISTS tempo_windows (
+            id TEXT PRIMARY KEY,
+            phrase_attempt_id TEXT NOT NULL REFERENCES phrase_attempts(id) ON DELETE CASCADE,
+            analysis_run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
+            started_at REAL NOT NULL,
+            ended_at REAL NOT NULL,
+            estimated_bpm REAL NOT NULL,
+            beat_period_sec REAL NOT NULL,
+            steadiness_score REAL NOT NULL,
+            timing_variance REAL NOT NULL,
+            normalized_timing_variance REAL NOT NULL,
+            rush_drag_slope REAL NOT NULL,
+            hesitation_count INTEGER NOT NULL,
+            confidence REAL NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS daily_practice_quality (
+            practice_date TEXT NOT NULL,
+            analysis_run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
+            raw_practice_time_sec REAL NOT NULL,
+            active_playing_time_sec REAL NOT NULL,
+            scorable_practice_time_sec REAL NOT NULL,
+            phrase_attempt_count INTEGER NOT NULL,
+            median_tempo_steadiness REAL,
+            productive_repetition_count INTEGER NOT NULL,
+            stuck_repetition_count INTEGER NOT NULL,
+            drill_time_sec REAL NOT NULL,
+            run_time_sec REAL NOT NULL,
+            PRIMARY KEY (practice_date, analysis_run_id)
+        );
+
         CREATE INDEX IF NOT EXISTS idx_sessions_started_at ON sessions(started_at);
         CREATE INDEX IF NOT EXISTS idx_notes_session_id ON notes(session_id);
         CREATE INDEX IF NOT EXISTS idx_notes_started_at ON notes(started_at);
@@ -277,6 +345,10 @@ def init_db(conn: sqlite3.Connection):
         CREATE INDEX IF NOT EXISTS idx_events_unix_time ON midi_events(unix_time);
         CREATE INDEX IF NOT EXISTS idx_daily_practice_week_start_date
             ON daily_practice(week_start_date);
+        CREATE INDEX IF NOT EXISTS idx_phrase_attempts_session_id
+            ON phrase_attempts(session_id);
+        CREATE INDEX IF NOT EXISTS idx_tempo_windows_phrase_attempt_id
+            ON tempo_windows(phrase_attempt_id);
         """
     )
 
@@ -285,6 +357,10 @@ def reset_db(conn: sqlite3.Connection):
     conn.executescript(
         """
         DELETE FROM practice_summary;
+        DELETE FROM daily_practice_quality;
+        DELETE FROM tempo_windows;
+        DELETE FROM phrase_attempts;
+        DELETE FROM analysis_runs;
         DELETE FROM rebuild_status;
         DELETE FROM rebuild_sources;
         DELETE FROM weekly_practice;
@@ -404,6 +480,7 @@ def validate_database(conn: sqlite3.Connection) -> None:
         """
         SELECT
             id,
+            rebuild_id,
             source_file_count,
             source_line_count,
             accepted_event_count,
@@ -421,6 +498,7 @@ def validate_database(conn: sqlite3.Connection) -> None:
 
     (
         _,
+        status_rebuild_id,
         status_source_files,
         status_source_lines,
         status_accepted_events,
@@ -440,6 +518,28 @@ def validate_database(conn: sqlite3.Connection) -> None:
         or status_events != event_count
     ):
         raise ValueError("rebuild_status totals do not match base tables")
+
+    analysis_rows = conn.execute(
+        "SELECT id, source_rebuild_id FROM analysis_runs"
+    ).fetchall()
+    if len(analysis_rows) != 1 or analysis_rows[0][1] != status_rebuild_id:
+        raise ValueError("analysis_runs must contain exactly one current rebuild row")
+
+    orphaned_windows = conn.execute(
+        """
+        SELECT COUNT(*)
+        FROM tempo_windows tw
+        LEFT JOIN phrase_attempts pa ON pa.id = tw.phrase_attempt_id
+        WHERE pa.id IS NULL OR tw.analysis_run_id != pa.analysis_run_id
+        """
+    ).fetchone()[0]
+    if orphaned_windows:
+        raise ValueError("tempo_windows are not linked to phrase_attempts consistently")
+
+    quality_count = conn.execute("SELECT COUNT(*) FROM daily_practice_quality").fetchone()[0]
+    daily_count = conn.execute("SELECT COUNT(*) FROM daily_practice").fetchone()[0]
+    if quality_count != daily_count:
+        raise ValueError("daily_practice_quality rows do not match daily_practice")
 
     (
         manifest_source_files,
@@ -787,6 +887,7 @@ def build_rebuild_status(
     ]
     return {
         "id": "current",
+        "rebuild_id": uuid.uuid4().hex,
         "rebuilt_at_utc": datetime.now(timezone.utc).isoformat(),
         "input_path": str(input_path),
         "session_gap_sec": session_gap_sec,
@@ -824,6 +925,12 @@ def write_database(
         sessions,
         notes,
         events,
+    )
+    analysis_run, phrase_attempt_rows, tempo_window_rows, daily_quality_rows = analyze(
+        notes,
+        sessions,
+        daily_rows,
+        rebuild_status["rebuild_id"],
     )
     with conn:
         reset_db(conn)
@@ -922,13 +1029,13 @@ def write_database(
         conn.execute(
             """
             INSERT INTO rebuild_status (
-                id, rebuilt_at_utc, input_path, session_gap_sec, source_file_count,
+                id, rebuild_id, rebuilt_at_utc, input_path, session_gap_sec, source_file_count,
                 source_line_count, accepted_event_count, skipped_invalid_event_count,
                 first_source_event_at, last_source_event_at, session_count, note_count,
                 event_count
             )
             VALUES (
-                :id, :rebuilt_at_utc, :input_path, :session_gap_sec, :source_file_count,
+                :id, :rebuild_id, :rebuilt_at_utc, :input_path, :session_gap_sec, :source_file_count,
                 :source_line_count, :accepted_event_count, :skipped_invalid_event_count,
                 :first_source_event_at, :last_source_event_at, :session_count,
                 :note_count, :event_count
@@ -948,6 +1055,66 @@ def write_database(
             )
             """,
             [metadata.as_row() for metadata in source_metadata],
+        )
+        conn.execute(
+            """
+            INSERT INTO analysis_runs (
+                id, analysis_version, rebuilt_at_utc, source_rebuild_id, params_json
+            )
+            VALUES (
+                :id, :analysis_version, :rebuilt_at_utc, :source_rebuild_id, :params_json
+            )
+            """,
+            analysis_run,
+        )
+        conn.executemany(
+            """
+            INSERT INTO phrase_attempts (
+                id, session_id, analysis_run_id, started_at, ended_at, duration_sec,
+                note_count, pitch_min, pitch_max, inferred_bpm, confidence,
+                attempt_fingerprint, attempt_kind, excluded_boundary_gap_before_sec,
+                excluded_boundary_gap_after_sec
+            )
+            VALUES (
+                :id, :session_id, :analysis_run_id, :started_at, :ended_at, :duration_sec,
+                :note_count, :pitch_min, :pitch_max, :inferred_bpm, :confidence,
+                :attempt_fingerprint, :attempt_kind, :excluded_boundary_gap_before_sec,
+                :excluded_boundary_gap_after_sec
+            )
+            """,
+            phrase_attempt_rows,
+        )
+        conn.executemany(
+            """
+            INSERT INTO tempo_windows (
+                id, phrase_attempt_id, analysis_run_id, started_at, ended_at,
+                estimated_bpm, beat_period_sec, steadiness_score, timing_variance,
+                normalized_timing_variance, rush_drag_slope, hesitation_count, confidence
+            )
+            VALUES (
+                :id, :phrase_attempt_id, :analysis_run_id, :started_at, :ended_at,
+                :estimated_bpm, :beat_period_sec, :steadiness_score, :timing_variance,
+                :normalized_timing_variance, :rush_drag_slope, :hesitation_count, :confidence
+            )
+            """,
+            tempo_window_rows,
+        )
+        conn.executemany(
+            """
+            INSERT INTO daily_practice_quality (
+                practice_date, analysis_run_id, raw_practice_time_sec,
+                active_playing_time_sec, scorable_practice_time_sec, phrase_attempt_count,
+                median_tempo_steadiness, productive_repetition_count,
+                stuck_repetition_count, drill_time_sec, run_time_sec
+            )
+            VALUES (
+                :practice_date, :analysis_run_id, :raw_practice_time_sec,
+                :active_playing_time_sec, :scorable_practice_time_sec, :phrase_attempt_count,
+                :median_tempo_steadiness, :productive_repetition_count,
+                :stuck_repetition_count, :drill_time_sec, :run_time_sec
+            )
+            """,
+            daily_quality_rows,
         )
 
 

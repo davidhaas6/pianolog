@@ -1,6 +1,6 @@
 # Architecture
 
-`midi-sink` is a small two-stage data pipeline:
+`midi-sink` is a small local-first data pipeline:
 
 ```text
 capture path                              rebuild path
@@ -12,6 +12,9 @@ RtMidi callback -> in-memory queue -> daily JSONL files
                                            |
                                            v
                            sessionizer rebuild -> SQLite analytics DB
+                                           |
+                                           v
+                           analyzer -> phrase / tempo derivations
                                            |
                                            v
                                  database validation
@@ -41,6 +44,10 @@ The capture side does not decide sessions, notes, or analytics. It records obser
 6. `practice_summary` — one lifetime summary row
 7. `rebuild_status` — one row describing rebuild freshness and aggregate source provenance
 8. `rebuild_sources` — one row per discovered JSONL input file
+9. `analysis_runs` — analyzer provenance for the rebuilt artifact
+10. `phrase_attempts` — continuous musical attempts inside sessions
+11. `tempo_windows` — local tempo/steadiness measurements inside attempts
+12. `daily_practice_quality` — daily quality rollups built from phrase analysis
 
 `rebuild(input_path, db_path, session_gap_sec)` performs the full JSONL → SQLite refresh. Rebuilds replace derived rows in place; schema creation is idempotent.
 
@@ -58,6 +65,8 @@ The rollups sit above them:
 ```text
 sessions -> daily_practice -> weekly_practice
     \---------------------> practice_summary
+notes -> phrase_attempts -> tempo_windows
+daily_practice + phrase_attempts -> daily_practice_quality
 ```
 
 The metadata tables describe the published artifact itself:
