@@ -17,6 +17,7 @@ MIDI device -> daily JSONL capture -> rebuildable SQLite analytics -> validation
 - Pushes events into a queue.
 - Writes queued events to daily `.jsonl` files.
 - Rolls over to a new file each day.
+- Refuses to start a second recorder instance while one is already running.
 - Stops cleanly on `Ctrl-C`.
 
 ## Project shape
@@ -50,6 +51,14 @@ uv run src/daemon.py
 ```
 
 Press `Ctrl-C` to stop recording.
+
+The recorder takes an exclusive lock at `data/daemon.lock` while it is running. If you accidentally launch it twice, the second process exits with:
+
+```text
+Recorder already running; exiting.
+```
+
+This is deliberate: two recorder instances pointed at the same JSONL files can duplicate events and corrupt downstream analytics.
 
 ## Sessionizer
 

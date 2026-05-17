@@ -1,5 +1,35 @@
 # Debugging the analytics pipeline
 
+## Recorder sanity checks
+
+Before debugging stale or strange analytics, make sure raw capture itself is sane. Only one recorder daemon should be running at a time:
+
+```bash
+ps aux | grep '[d]aemon.py'
+```
+
+Expected: at most one `uv run src/daemon.py` parent plus its paired Python child.
+
+The daemon holds `data/daemon.lock` while it is alive. If a second recorder is launched, it should log:
+
+```text
+Recorder already running; exiting.
+```
+
+That guard exists because concurrent recorder instances can write duplicate events into the same daily JSONL file and poison everything downstream.
+
+If you intentionally need to stop all recorder processes before restarting cleanly:
+
+```bash
+pkill -f 'src/daemon.py'
+```
+
+Then start one fresh instance:
+
+```bash
+uv run src/daemon.py
+```
+
 The pipeline has four useful checkpoints:
 
 ```text

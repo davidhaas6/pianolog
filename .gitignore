@@ -15,3 +15,4 @@ wheels/
 *.sqlite
 *.sqlite3
 backups/
+data/daemon.lock
