@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import sqlite3
 import sys
 import time
@@ -27,6 +28,14 @@ log = logging.getLogger(__name__)
 DEFAULT_DB_PATH = (constants.PROJECT_ROOT / "data" / "practice.sqlite3").resolve()
 DEFAULT_SESSION_GAP_SEC = 10 * 60
 EASTERN = ZoneInfo("America/New_York")
+REQUIRED_TABLES = {
+    "sessions",
+    "notes",
+    "midi_events",
+    "daily_practice",
+    "weekly_practice",
+    "practice_summary",
+}
 
 
 @dataclass(frozen=True)
@@ -200,6 +209,109 @@ def reset_db(conn: sqlite3.Connection):
         DELETE FROM sessions;
         """
     )
+
+
+def validate_database(conn: sqlite3.Connection) -> None:
+    """Raise ValueError when a rebuilt analytics database is not safe to serve."""
+    existing_tables = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        )
+    }
+    missing_tables = REQUIRED_TABLES - existing_tables
+    if missing_tables:
+        raise ValueError(f"missing required tables: {', '.join(sorted(missing_tables))}")
+
+    integrity_rows = [row[0] for row in conn.execute("PRAGMA integrity_check")]
+    if integrity_rows != ["ok"]:
+        raise ValueError(f"integrity check failed: {integrity_rows!r}")
+
+    foreign_key_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if foreign_key_violations:
+        raise ValueError(f"foreign key check failed: {foreign_key_violations!r}")
+
+    summary_rows = conn.execute(
+        """
+        SELECT
+            id,
+            total_days_tracked,
+            total_practice_days,
+            total_sessions,
+            total_notes,
+            total_practice_time_sec
+        FROM practice_summary
+        """
+    ).fetchall()
+    if len(summary_rows) != 1 or summary_rows[0][0] != "summary":
+        raise ValueError("practice_summary must contain exactly one id = 'summary' row")
+
+    (
+        _,
+        summary_days_tracked,
+        summary_practice_days,
+        summary_sessions,
+        summary_notes,
+        summary_time,
+    ) = summary_rows[0]
+    session_count = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+    note_count = conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
+    if summary_sessions != session_count or summary_notes != note_count:
+        raise ValueError("practice_summary totals do not match base tables")
+
+    (
+        daily_days_tracked,
+        daily_practice_days,
+        daily_sessions,
+        daily_notes,
+        daily_events,
+        daily_time,
+    ) = conn.execute(
+        """
+        SELECT
+            COUNT(*),
+            COALESCE(SUM(has_practice), 0),
+            COALESCE(SUM(session_count), 0),
+            COALESCE(SUM(note_count), 0),
+            COALESCE(SUM(event_count), 0),
+            COALESCE(SUM(total_session_time_sec), 0)
+        FROM daily_practice
+        """
+    ).fetchone()
+    if (
+        daily_days_tracked != summary_days_tracked
+        or daily_practice_days != summary_practice_days
+        or daily_sessions != summary_sessions
+        or daily_notes != summary_notes
+        or not math.isclose(daily_time, summary_time)
+    ):
+        raise ValueError("daily_practice totals do not match practice_summary")
+
+    (
+        weekly_practice_days,
+        weekly_sessions,
+        weekly_notes,
+        weekly_events,
+        weekly_time,
+    ) = conn.execute(
+        """
+        SELECT
+            COALESCE(SUM(practice_days), 0),
+            COALESCE(SUM(session_count), 0),
+            COALESCE(SUM(note_count), 0),
+            COALESCE(SUM(event_count), 0),
+            COALESCE(SUM(total_session_time_sec), 0)
+        FROM weekly_practice
+        """
+    ).fetchone()
+    if (
+        weekly_practice_days != daily_practice_days
+        or weekly_sessions != daily_sessions
+        or weekly_notes != daily_notes
+        or weekly_events != daily_events
+        or not math.isclose(weekly_time, daily_time)
+    ):
+        raise ValueError("weekly_practice totals do not match daily_practice")
 
 
 def is_note_start(msg: mido.Message) -> bool:

@@ -1,0 +1,88 @@
+# Architecture
+
+`midi-sink` is a small two-stage data pipeline:
+
+```text
+capture path                              rebuild path
+------------                              ------------
+MIDI device
+   |
+   v
+RtMidi callback -> in-memory queue -> daily JSONL files
+                                           |
+                                           v
+                           sessionizer rebuild -> SQLite analytics DB
+                                           |
+                                           v
+                                 database validation
+```
+
+## Design rule
+
+Raw capture is the durable source of truth. Everything after JSONL is derived and can be rebuilt. That keeps recording simple, lets analytics evolve, and prevents later interpretation mistakes from corrupting the original event stream.
+
+## Capture path
+
+- `src/record.py` opens the first available MIDI input port, converts incoming bytes to `mido.Message` objects, stamps each event with wall-clock time and a recorder ID, then pushes `MidiEvent` objects onto a queue.
+- `src/daemon.py` waits for a device, drains that queue, and appends newline-delimited JSON into `data/sessions/YYYY-MM-DD.jsonl`.
+- `src/models.py` defines the serialized event model: MIDI message, delta seconds, Unix timestamp, recorder ID, and event UUID.
+
+The capture side does not decide sessions, notes, or analytics. It records observations quickly and append-only.
+
+## Rebuild path
+
+`src/sessionizer/sessionizer.py` reads one JSONL file or a directory of files, tolerates malformed lines by skipping them with warnings, orders events deterministically, and derives:
+
+1. `sessions` — inactivity-delimited practice sessions
+2. `notes` — matched note spans, including open notes when a note never closes
+3. `midi_events` — normalized raw events linked to sessions
+4. `daily_practice` — Eastern-calendar daily rollups
+5. `weekly_practice` — Monday-based weekly rollups
+6. `practice_summary` — one lifetime summary row
+
+`rebuild(input_path, db_path, session_gap_sec)` performs the full JSONL → SQLite refresh. Rebuilds replace derived rows in place; schema creation is idempotent.
+
+## Data contract
+
+The normalized tables are the lowest derived layer:
+
+```text
+sessions 1---* notes
+sessions 1---* midi_events
+```
+
+The rollups sit above them:
+
+```text
+sessions -> daily_practice -> weekly_practice
+    \---------------------> practice_summary
+```
+
+Calendar rollups use `America/New_York`. Daily rows include zero-practice days from the first practice date through the rebuild date, so streaks and tracked-day totals are explicit rather than inferred.
+
+## Validation boundary
+
+`validate_database(conn)` is the “safe to serve” contract for rebuilt analytics databases. It raises if:
+
+- any required table is missing
+- `PRAGMA integrity_check` fails
+- `PRAGMA foreign_key_check` reports violations
+- `practice_summary` is not exactly one `id = 'summary'` row
+- summary counts disagree with base tables
+- daily aggregates disagree with the summary
+- weekly aggregates disagree with daily aggregates
+
+An empty rebuild is valid when the schema is complete and the summary is the expected all-zero row. The validator checks artifact consistency, not musical correctness; sessionization and rollup behavior stay covered by focused tests.
+
+## Operating model
+
+- Run capture continuously with `uv run src/daemon.py`.
+- Rebuild analytics on demand or in watch mode with `uv run python src/sessionizer/sessionizer.py ...`.
+- Validate before any future publishing or serving step trusts a rebuilt database.
+- Keep generated recordings and SQLite outputs out of source control; they are runtime data, not source.
+
+## Extension points
+
+- New analytics should usually be derived from normalized tables rather than raw JSONL.
+- New serving or publishing code should depend on the validator, not duplicate its checks.
+- Hardware-dependent behavior belongs at the capture edge; tests should prefer deterministic JSONL fixtures and SQLite assertions.

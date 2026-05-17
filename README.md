@@ -1,8 +1,12 @@
 # Passive MIDI Recorder
 
-A small Python MIDI logger for passively recording piano/keyboard MIDI events.
+A small local-first Python pipeline for passively recording piano/keyboard MIDI events, rebuilding analytics from the raw log, and checking that a rebuilt database is safe to serve.
 
-The recorder listens to a connected MIDI input device, captures incoming MIDI messages, and writes them to daily JSONL files for later sessionization, visualization, and analysis.
+The project deliberately keeps raw capture separate from interpretation:
+
+```text
+MIDI device -> daily JSONL capture -> rebuildable SQLite analytics -> validation
+```
 
 ## What it does
 
@@ -17,10 +21,13 @@ The recorder listens to a connected MIDI input device, captures incoming MIDI me
 
 ## Project shape
 
-- `record.py` contains the MIDI recorder, callback handler, and event queue.
-- The runner script starts the recorder and writes queued events to disk.
-- `models.py` defines the `MidiEvent` data model.
-- `constants.py` stores shared configuration, such as the default session directory and recording tempo.
+- `src/daemon.py` waits for a MIDI device and appends queued events to daily JSONL files.
+- `src/record.py` owns RtMidi setup, callbacks, and queueing.
+- `src/models.py` defines the serialized `MidiEvent` shape.
+- `src/sessionizer/` rebuilds normalized sessions, notes, events, and practice rollups into SQLite.
+- `src/sessionizer.validate_database()` verifies the rebuilt analytics artifact before downstream code trusts it.
+
+For the full flow and table responsibilities, see [`docs/architecture.md`](docs/architecture.md).
 
 ## Output
 
@@ -92,6 +99,19 @@ Verify roll-up behavior with tests:
 uv run pytest
 ```
 
+Validate a rebuilt database from Python:
+
+```python
+import sqlite3
+
+from src.sessionizer import validate_database
+
+with sqlite3.connect("data/practice.sqlite3") as conn:
+    validate_database(conn)
+```
+
+The validator is intentionally narrow. It checks durable artifact invariants—required tables, SQLite health, foreign keys, the single summary row, and cross-table totals—without reimplementing the sessionizer’s business logic. Empty but well-formed rebuilds are valid.
+
 ## Notes
 
-This project focuses on reliable raw capture first. Session detection, analytics, visualization, and musical interpretation should remain separate processing steps.
+This project focuses on reliable raw capture first. Session detection, analytics, validation, visualization, and musical interpretation should remain separate processing steps.
