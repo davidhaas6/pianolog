@@ -85,10 +85,19 @@ It also contains Datasette-friendly roll-up tables:
 - `weekly_practice`: one row per Eastern week, keyed by Monday `week_start_date`.
 - `practice_summary`: one `id = 'summary'` row with lifetime totals, averages, medians, streaks, best day, and last practice date.
 
+And two rebuild-metadata tables:
+
+- `rebuild_status`: one `id = 'current'` row describing the published artifact, including UTC rebuild time, source range, and processed counts.
+- `rebuild_sources`: one row per discovered JSONL input file, with the same source counts broken down by file.
+
+`source_line_count` means non-empty JSONL lines attempted as event rows. Blank lines are ignored; malformed non-empty rows increment `skipped_invalid_event_count`.
+
 Useful SQLite checks after a rebuild:
 
 ```bash
 sqlite3 data/practice.sqlite3 "SELECT * FROM practice_summary;"
+sqlite3 data/practice.sqlite3 "SELECT * FROM rebuild_status;"
+sqlite3 data/practice.sqlite3 "SELECT source_file, source_line_count, accepted_event_count, skipped_invalid_event_count FROM rebuild_sources ORDER BY source_file;"
 sqlite3 data/practice.sqlite3 "SELECT practice_date, has_practice, session_count, total_session_time_sec FROM daily_practice ORDER BY practice_date;"
 sqlite3 data/practice.sqlite3 "SELECT week_start_date, practice_days, session_count, total_session_time_sec FROM weekly_practice ORDER BY week_start_date;"
 ```
@@ -110,7 +119,13 @@ with sqlite3.connect("data/practice.sqlite3") as conn:
     validate_database(conn)
 ```
 
-The validator is intentionally narrow. It checks durable artifact invariants—required tables, SQLite health, foreign keys, the single summary row, and cross-table totals—without reimplementing the sessionizer’s business logic. Empty but well-formed rebuilds are valid.
+The validator is intentionally narrow. It checks durable artifact invariants—required tables, SQLite health, foreign keys, singleton summary and rebuild-status rows, and cross-table totals—without reimplementing the sessionizer’s business logic. Empty but well-formed rebuilds are valid.
+
+## Serving the Session Dataset
+This project uses datasette
+```bash
+uv run datasette serve data/practice.sqlite3 --host 0.0.0.0 --port 8001
+```
 
 ## Notes
 

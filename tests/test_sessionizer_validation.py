@@ -73,6 +73,22 @@ def test_rebuild_publishes_valid_database_at_requested_path(tmp_path: Path):
 
     with sqlite3.connect(db_path) as conn:
         validate_database(conn)
+        status = conn.execute(
+            """
+            SELECT
+                id,
+                source_file_count,
+                source_line_count,
+                accepted_event_count,
+                skipped_invalid_event_count,
+                session_count,
+                note_count,
+                event_count
+            FROM rebuild_status
+            """
+        ).fetchone()
+        assert status == ("current", 1, 4, 4, 0, 2, 2, 4)
+        assert conn.execute("SELECT COUNT(*) FROM rebuild_sources").fetchone()[0] == 1
 
 
 def test_empty_rebuild_passes_validation(tmp_path: Path):
@@ -84,6 +100,45 @@ def test_empty_rebuild_passes_validation(tmp_path: Path):
 
     with sqlite3.connect(db_path) as conn:
         validate_database(conn)
+        assert conn.execute(
+            """
+            SELECT source_file_count, source_line_count, accepted_event_count,
+                   skipped_invalid_event_count, first_source_event_at, last_source_event_at
+            FROM rebuild_status
+            """
+        ).fetchone() == (0, 0, 0, 0, None, None)
+        assert conn.execute("SELECT COUNT(*) FROM rebuild_sources").fetchone()[0] == 0
+
+
+def test_rebuild_metadata_counts_attempted_non_empty_rows(tmp_path: Path):
+    input_path = tmp_path / "recording.jsonl"
+    db_path = tmp_path / "practice.sqlite3"
+    valid_line = json.dumps(
+        {
+            "uuid": stable_id("event", 1),
+            "msg": "note_on channel=0 note=60 velocity=64 time=0",
+            "delta_sec": 0,
+            "unix_time": 1_710_000_000,
+            "recorder_id": "recorder",
+        }
+    )
+    input_path.write_text(f"\n{valid_line}\nnot-json\n\n")
+
+    assert rebuild(input_path, db_path, session_gap_sec=600) == (1, 1, 1)
+
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute(
+            """
+            SELECT source_line_count, accepted_event_count, skipped_invalid_event_count
+            FROM rebuild_status
+            """
+        ).fetchone() == (2, 1, 1)
+        assert conn.execute(
+            """
+            SELECT source_line_count, accepted_event_count, skipped_invalid_event_count
+            FROM rebuild_sources
+            """
+        ).fetchone() == (2, 1, 1)
 
 
 def test_failed_candidate_validation_preserves_published_database(
@@ -128,6 +183,8 @@ def test_write_failure_cleans_up_candidate(tmp_path: Path, monkeypatch: pytest.M
         sessions: list[dict],
         notes: list[dict],
         events: list[dict],
+        rebuild_status: dict,
+        source_metadata: list,
     ) -> None:
         raise RuntimeError("write failed")
 
@@ -140,12 +197,13 @@ def test_write_failure_cleans_up_candidate(tmp_path: Path, monkeypatch: pytest.M
     assert candidate_paths(db_path) == []
 
 
-def test_validation_rejects_missing_required_table():
+@pytest.mark.parametrize("table", ["midi_events", "rebuild_sources"])
+def test_validation_rejects_missing_required_table(table: str):
     conn = sqlite3.connect(":memory:")
     write_database(conn, [], [], [])
-    conn.execute("DROP TABLE midi_events")
+    conn.execute(f"DROP TABLE {table}")
 
-    with pytest.raises(ValueError, match="missing required tables: midi_events"):
+    with pytest.raises(ValueError, match=f"missing required tables: {table}"):
         validate_database(conn)
 
 
@@ -181,6 +239,38 @@ def test_validation_rejects_summary_totals_that_do_not_match_base_tables(tmp_pat
 @pytest.mark.parametrize(
     ("mutation", "message"),
     [
+        ("DELETE FROM rebuild_status", "rebuild_status must contain exactly one"),
+        (
+            "UPDATE rebuild_status SET source_line_count = source_line_count + 1",
+            "rebuild_status source line totals",
+        ),
+        (
+            "UPDATE rebuild_status SET accepted_event_count = accepted_event_count + 1",
+            "rebuild_status source line totals",
+        ),
+        (
+            "UPDATE rebuild_sources SET skipped_invalid_event_count = skipped_invalid_event_count + 1",
+            "rebuild_sources totals",
+        ),
+        (
+            "UPDATE rebuild_status SET event_count = event_count + 1",
+            "rebuild_status totals",
+        ),
+    ],
+)
+def test_validation_rejects_rebuild_metadata_mismatches(
+    tmp_path: Path, mutation: str, message: str
+):
+    with rebuilt_connection(tmp_path) as conn:
+        conn.execute(mutation)
+
+        with pytest.raises(ValueError, match=message):
+            validate_database(conn)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
         (
             "UPDATE daily_practice SET note_count = note_count + 1 WHERE has_practice = 1",
             "daily_practice totals",
@@ -189,13 +279,20 @@ def test_validation_rejects_summary_totals_that_do_not_match_base_tables(tmp_pat
             "UPDATE weekly_practice SET note_count = note_count + 1",
             "weekly_practice totals",
         ),
+        (
+            """
+            UPDATE daily_practice SET event_count = event_count + 1 WHERE has_practice = 1;
+            UPDATE weekly_practice SET event_count = event_count + 1;
+            """,
+            "daily_practice totals",
+        ),
     ],
 )
 def test_validation_rejects_rollup_aggregate_mismatches(
     tmp_path: Path, mutation: str, message: str
 ):
     with rebuilt_connection(tmp_path) as conn:
-        conn.execute(mutation)
+        conn.executescript(mutation)
 
         with pytest.raises(ValueError, match=message):
             validate_database(conn)

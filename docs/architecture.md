@@ -39,6 +39,8 @@ The capture side does not decide sessions, notes, or analytics. It records obser
 4. `daily_practice` — Eastern-calendar daily rollups
 5. `weekly_practice` — Monday-based weekly rollups
 6. `practice_summary` — one lifetime summary row
+7. `rebuild_status` — one row describing rebuild freshness and aggregate source provenance
+8. `rebuild_sources` — one row per discovered JSONL input file
 
 `rebuild(input_path, db_path, session_gap_sec)` performs the full JSONL → SQLite refresh. Rebuilds replace derived rows in place; schema creation is idempotent.
 
@@ -58,6 +60,14 @@ sessions -> daily_practice -> weekly_practice
     \---------------------> practice_summary
 ```
 
+The metadata tables describe the published artifact itself:
+
+```text
+rebuild_sources -> rebuild_status
+```
+
+`source_line_count` means non-empty JSONL lines attempted as event rows. Blank lines are ignored; malformed non-empty rows are counted in `skipped_invalid_event_count`.
+
 Calendar rollups use `America/New_York`. Daily rows include zero-practice days from the first practice date through the rebuild date, so streaks and tracked-day totals are explicit rather than inferred.
 
 ## Validation boundary
@@ -68,9 +78,11 @@ Calendar rollups use `America/New_York`. Daily rows include zero-practice days f
 - `PRAGMA integrity_check` fails
 - `PRAGMA foreign_key_check` reports violations
 - `practice_summary` is not exactly one `id = 'summary'` row
+- `rebuild_status` is not exactly one `id = 'current'` row
 - summary counts disagree with base tables
-- daily aggregates disagree with the summary
+- daily aggregates disagree with the summary or normalized event count
 - weekly aggregates disagree with daily aggregates
+- rebuild source-manifest aggregates disagree with rebuild status or base event totals
 
 An empty rebuild is valid when the schema is complete and the summary is the expected all-zero row. The validator checks artifact consistency, not musical correctness; sessionization and rollup behavior stay covered by focused tests.
 
@@ -78,7 +90,7 @@ An empty rebuild is valid when the schema is complete and the summary is the exp
 
 - Run capture continuously with `uv run src/daemon.py`.
 - Rebuild analytics on demand or in watch mode with `uv run python src/sessionizer/sessionizer.py ...`.
-- Validate before any future publishing or serving step trusts a rebuilt database.
+- Build metadata into the candidate database and validate it before any future publishing or serving step trusts a rebuilt database.
 - Keep generated recordings and SQLite outputs out of source control; they are runtime data, not source.
 
 ## Extension points

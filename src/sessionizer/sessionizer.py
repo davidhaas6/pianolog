@@ -35,6 +35,8 @@ REQUIRED_TABLES = {
     "daily_practice",
     "weekly_practice",
     "practice_summary",
+    "rebuild_status",
+    "rebuild_sources",
 }
 
 
@@ -66,6 +68,39 @@ class RecordedEvent:
         )
 
 
+@dataclass
+class SourceMetadata:
+    source_file: str
+    source_line_count: int = 0
+    accepted_event_count: int = 0
+    skipped_invalid_event_count: int = 0
+    first_event_at: float | None = None
+    last_event_at: float | None = None
+
+    def record_event(self, event: RecordedEvent) -> None:
+        self.accepted_event_count += 1
+        self.first_event_at = (
+            event.unix_time
+            if self.first_event_at is None
+            else min(self.first_event_at, event.unix_time)
+        )
+        self.last_event_at = (
+            event.unix_time
+            if self.last_event_at is None
+            else max(self.last_event_at, event.unix_time)
+        )
+
+    def as_row(self) -> dict:
+        return {
+            "source_file": self.source_file,
+            "source_line_count": self.source_line_count,
+            "accepted_event_count": self.accepted_event_count,
+            "skipped_invalid_event_count": self.skipped_invalid_event_count,
+            "first_event_at": self.first_event_at,
+            "last_event_at": self.last_event_at,
+        }
+
+
 def stable_id(*parts: object) -> str:
     return uuid.uuid5(uuid.NAMESPACE_URL, ":".join(str(part) for part in parts)).hex
 
@@ -81,6 +116,29 @@ def iter_events(paths: Iterable[Path]) -> Iterable[RecordedEvent]:
                     yield RecordedEvent.from_json_line(line, path, line_number)
                 except (KeyError, ValueError, json.JSONDecodeError) as e:
                     log.warning("Skipping invalid event in %s:%s: %s", path, line_number, e)
+
+
+def load_events(paths: Iterable[Path]) -> tuple[list[RecordedEvent], list[SourceMetadata]]:
+    events = []
+    source_metadata = []
+    for path in paths:
+        metadata = SourceMetadata(source_file=str(path))
+        with path.open() as f:
+            for line_number, line in enumerate(f, start=1):
+                line = line.strip()
+                if not line:
+                    continue
+                metadata.source_line_count += 1
+                try:
+                    event = RecordedEvent.from_json_line(line, path, line_number)
+                except (KeyError, ValueError, json.JSONDecodeError) as e:
+                    metadata.skipped_invalid_event_count += 1
+                    log.warning("Skipping invalid event in %s:%s: %s", path, line_number, e)
+                    continue
+                events.append(event)
+                metadata.record_event(event)
+        source_metadata.append(metadata)
+    return events, source_metadata
 
 
 def discover_jsonl(input_path: Path) -> list[Path]:
@@ -187,6 +245,31 @@ def init_db(conn: sqlite3.Connection):
             last_practice_date TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS rebuild_status (
+            id TEXT PRIMARY KEY,
+            rebuilt_at_utc TEXT NOT NULL,
+            input_path TEXT NOT NULL,
+            session_gap_sec REAL NOT NULL,
+            source_file_count INTEGER NOT NULL,
+            source_line_count INTEGER NOT NULL,
+            accepted_event_count INTEGER NOT NULL,
+            skipped_invalid_event_count INTEGER NOT NULL,
+            first_source_event_at REAL,
+            last_source_event_at REAL,
+            session_count INTEGER NOT NULL,
+            note_count INTEGER NOT NULL,
+            event_count INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS rebuild_sources (
+            source_file TEXT PRIMARY KEY,
+            source_line_count INTEGER NOT NULL,
+            accepted_event_count INTEGER NOT NULL,
+            skipped_invalid_event_count INTEGER NOT NULL,
+            first_event_at REAL,
+            last_event_at REAL
+        );
+
         CREATE INDEX IF NOT EXISTS idx_sessions_started_at ON sessions(started_at);
         CREATE INDEX IF NOT EXISTS idx_notes_session_id ON notes(session_id);
         CREATE INDEX IF NOT EXISTS idx_notes_started_at ON notes(started_at);
@@ -202,6 +285,8 @@ def reset_db(conn: sqlite3.Connection):
     conn.executescript(
         """
         DELETE FROM practice_summary;
+        DELETE FROM rebuild_status;
+        DELETE FROM rebuild_sources;
         DELETE FROM weekly_practice;
         DELETE FROM daily_practice;
         DELETE FROM midi_events;
@@ -256,6 +341,7 @@ def validate_database(conn: sqlite3.Connection) -> None:
     ) = summary_rows[0]
     session_count = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
     note_count = conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
+    event_count = conn.execute("SELECT COUNT(*) FROM midi_events").fetchone()[0]
     if summary_sessions != session_count or summary_notes != note_count:
         raise ValueError("practice_summary totals do not match base tables")
 
@@ -283,6 +369,7 @@ def validate_database(conn: sqlite3.Connection) -> None:
         or daily_practice_days != summary_practice_days
         or daily_sessions != summary_sessions
         or daily_notes != summary_notes
+        or daily_events != event_count
         or not math.isclose(daily_time, summary_time)
     ):
         raise ValueError("daily_practice totals do not match practice_summary")
@@ -312,6 +399,76 @@ def validate_database(conn: sqlite3.Connection) -> None:
         or not math.isclose(weekly_time, daily_time)
     ):
         raise ValueError("weekly_practice totals do not match daily_practice")
+
+    status_rows = conn.execute(
+        """
+        SELECT
+            id,
+            source_file_count,
+            source_line_count,
+            accepted_event_count,
+            skipped_invalid_event_count,
+            first_source_event_at,
+            last_source_event_at,
+            session_count,
+            note_count,
+            event_count
+        FROM rebuild_status
+        """
+    ).fetchall()
+    if len(status_rows) != 1 or status_rows[0][0] != "current":
+        raise ValueError("rebuild_status must contain exactly one id = 'current' row")
+
+    (
+        _,
+        status_source_files,
+        status_source_lines,
+        status_accepted_events,
+        status_skipped_events,
+        status_first_event,
+        status_last_event,
+        status_sessions,
+        status_notes,
+        status_events,
+    ) = status_rows[0]
+    if status_source_lines != status_accepted_events + status_skipped_events:
+        raise ValueError("rebuild_status source line totals are inconsistent")
+    if (
+        status_sessions != session_count
+        or status_notes != note_count
+        or status_events != status_accepted_events
+        or status_events != event_count
+    ):
+        raise ValueError("rebuild_status totals do not match base tables")
+
+    (
+        manifest_source_files,
+        manifest_source_lines,
+        manifest_accepted_events,
+        manifest_skipped_events,
+        manifest_first_event,
+        manifest_last_event,
+    ) = conn.execute(
+        """
+        SELECT
+            COUNT(*),
+            COALESCE(SUM(source_line_count), 0),
+            COALESCE(SUM(accepted_event_count), 0),
+            COALESCE(SUM(skipped_invalid_event_count), 0),
+            MIN(first_event_at),
+            MAX(last_event_at)
+        FROM rebuild_sources
+        """
+    ).fetchone()
+    if (
+        manifest_source_files != status_source_files
+        or manifest_source_lines != status_source_lines
+        or manifest_accepted_events != status_accepted_events
+        or manifest_skipped_events != status_skipped_events
+        or manifest_first_event != status_first_event
+        or manifest_last_event != status_last_event
+    ):
+        raise ValueError("rebuild_sources totals do not match rebuild_status")
 
 
 def is_note_start(msg: mido.Message) -> bool:
@@ -610,11 +767,64 @@ def build_rollups(
     return daily_rows, weekly_rows, summary_row
 
 
+def build_rebuild_status(
+    input_path: Path,
+    session_gap_sec: float,
+    source_metadata: list[SourceMetadata],
+    sessions: list[dict],
+    notes: list[dict],
+    events: list[dict],
+) -> dict:
+    first_event_times = [
+        metadata.first_event_at
+        for metadata in source_metadata
+        if metadata.first_event_at is not None
+    ]
+    last_event_times = [
+        metadata.last_event_at
+        for metadata in source_metadata
+        if metadata.last_event_at is not None
+    ]
+    return {
+        "id": "current",
+        "rebuilt_at_utc": datetime.now(timezone.utc).isoformat(),
+        "input_path": str(input_path),
+        "session_gap_sec": session_gap_sec,
+        "source_file_count": len(source_metadata),
+        "source_line_count": sum(metadata.source_line_count for metadata in source_metadata),
+        "accepted_event_count": sum(
+            metadata.accepted_event_count for metadata in source_metadata
+        ),
+        "skipped_invalid_event_count": sum(
+            metadata.skipped_invalid_event_count for metadata in source_metadata
+        ),
+        "first_source_event_at": min(first_event_times) if first_event_times else None,
+        "last_source_event_at": max(last_event_times) if last_event_times else None,
+        "session_count": len(sessions),
+        "note_count": len(notes),
+        "event_count": len(events),
+    }
+
+
 def write_database(
-    conn: sqlite3.Connection, sessions: list[dict], notes: list[dict], events: list[dict]
+    conn: sqlite3.Connection,
+    sessions: list[dict],
+    notes: list[dict],
+    events: list[dict],
+    rebuild_status: dict | None = None,
+    source_metadata: list[SourceMetadata] | None = None,
 ):
     init_db(conn)
     daily_rows, weekly_rows, summary_row = build_rollups(sessions)
+    source_metadata = source_metadata or []
+    rebuild_status = rebuild_status or build_rebuild_status(
+        Path(""),
+        DEFAULT_SESSION_GAP_SEC,
+        source_metadata,
+        sessions,
+        notes,
+        events,
+    )
     with conn:
         reset_db(conn)
         conn.executemany(
@@ -709,18 +919,63 @@ def write_database(
             """,
             summary_row,
         )
+        conn.execute(
+            """
+            INSERT INTO rebuild_status (
+                id, rebuilt_at_utc, input_path, session_gap_sec, source_file_count,
+                source_line_count, accepted_event_count, skipped_invalid_event_count,
+                first_source_event_at, last_source_event_at, session_count, note_count,
+                event_count
+            )
+            VALUES (
+                :id, :rebuilt_at_utc, :input_path, :session_gap_sec, :source_file_count,
+                :source_line_count, :accepted_event_count, :skipped_invalid_event_count,
+                :first_source_event_at, :last_source_event_at, :session_count,
+                :note_count, :event_count
+            )
+            """,
+            rebuild_status,
+        )
+        conn.executemany(
+            """
+            INSERT INTO rebuild_sources (
+                source_file, source_line_count, accepted_event_count,
+                skipped_invalid_event_count, first_event_at, last_event_at
+            )
+            VALUES (
+                :source_file, :source_line_count, :accepted_event_count,
+                :skipped_invalid_event_count, :first_event_at, :last_event_at
+            )
+            """,
+            [metadata.as_row() for metadata in source_metadata],
+        )
 
 
 def rebuild(input_path: Path, db_path: Path, session_gap_sec: float) -> tuple[int, int, int]:
     paths = discover_jsonl(input_path)
-    events = list(iter_events(paths))
+    events, source_metadata = load_events(paths)
     sessions, notes, midi_events = Sessionizer(session_gap_sec).build(events)
+    rebuild_status = build_rebuild_status(
+        input_path,
+        session_gap_sec,
+        source_metadata,
+        sessions,
+        notes,
+        midi_events,
+    )
     db_path.parent.mkdir(parents=True, exist_ok=True)
     candidate_path = db_path.with_name(f".{db_path.name}.{uuid.uuid4().hex}.tmp")
     published = False
     try:
         with connect(candidate_path) as conn:
-            write_database(conn, sessions, notes, midi_events)
+            write_database(
+                conn,
+                sessions,
+                notes,
+                midi_events,
+                rebuild_status,
+                source_metadata,
+            )
         with connect(candidate_path) as conn:
             validate_database(conn)
         candidate_path.replace(db_path)
