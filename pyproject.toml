@@ -11,3 +11,12 @@ dependencies = [
     "packaging==26.1",
     "python-rtmidi==1.5.8",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

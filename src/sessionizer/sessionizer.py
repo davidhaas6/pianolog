@@ -8,9 +8,11 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from statistics import median
 from typing import Iterable
+from zoneinfo import ZoneInfo
 
 import mido
 
@@ -24,6 +26,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = (constants.PROJECT_ROOT / "data" / "practice.sqlite3").resolve()
 DEFAULT_SESSION_GAP_SEC = 10 * 60
+EASTERN = ZoneInfo("America/New_York")
 
 
 @dataclass(frozen=True)
@@ -128,11 +131,60 @@ def init_db(conn: sqlite3.Connection):
             UNIQUE(source_file, source_line)
         );
 
+        CREATE TABLE IF NOT EXISTS daily_practice (
+            practice_date TEXT PRIMARY KEY,
+            week_start_date TEXT NOT NULL,
+            weekday TEXT NOT NULL,
+            has_practice INTEGER NOT NULL,
+            session_count INTEGER NOT NULL,
+            total_session_time_sec REAL NOT NULL,
+            note_count INTEGER NOT NULL,
+            event_count INTEGER NOT NULL,
+            longest_session_sec REAL,
+            avg_session_sec REAL,
+            first_session_at REAL,
+            last_session_at REAL
+        );
+
+        CREATE TABLE IF NOT EXISTS weekly_practice (
+            week_start_date TEXT PRIMARY KEY,
+            week_end_date TEXT NOT NULL,
+            session_count INTEGER NOT NULL,
+            practice_days INTEGER NOT NULL,
+            total_session_time_sec REAL NOT NULL,
+            note_count INTEGER NOT NULL,
+            event_count INTEGER NOT NULL,
+            longest_session_sec REAL,
+            avg_session_sec REAL,
+            avg_daily_time_sec REAL
+        );
+
+        CREATE TABLE IF NOT EXISTS practice_summary (
+            id TEXT PRIMARY KEY,
+            total_days_tracked INTEGER NOT NULL,
+            total_practice_days INTEGER NOT NULL,
+            total_sessions INTEGER NOT NULL,
+            total_notes INTEGER NOT NULL,
+            total_practice_time_sec REAL NOT NULL,
+            avg_session_length_sec REAL,
+            median_session_length_sec REAL,
+            avg_practice_day_time_sec REAL,
+            median_practice_day_time_sec REAL,
+            current_streak_days INTEGER NOT NULL,
+            longest_streak_days INTEGER NOT NULL,
+            longest_session_sec REAL,
+            best_day_date TEXT,
+            best_day_time_sec REAL,
+            last_practice_date TEXT
+        );
+
         CREATE INDEX IF NOT EXISTS idx_sessions_started_at ON sessions(started_at);
         CREATE INDEX IF NOT EXISTS idx_notes_session_id ON notes(session_id);
         CREATE INDEX IF NOT EXISTS idx_notes_started_at ON notes(started_at);
         CREATE INDEX IF NOT EXISTS idx_events_session_id ON midi_events(session_id);
         CREATE INDEX IF NOT EXISTS idx_events_unix_time ON midi_events(unix_time);
+        CREATE INDEX IF NOT EXISTS idx_daily_practice_week_start_date
+            ON daily_practice(week_start_date);
         """
     )
 
@@ -140,6 +192,9 @@ def init_db(conn: sqlite3.Connection):
 def reset_db(conn: sqlite3.Connection):
     conn.executescript(
         """
+        DELETE FROM practice_summary;
+        DELETE FROM weekly_practice;
+        DELETE FROM daily_practice;
         DELETE FROM midi_events;
         DELETE FROM notes;
         DELETE FROM sessions;
@@ -275,8 +330,179 @@ class Sessionizer:
         active_notes.clear()
 
 
-def write_database(conn: sqlite3.Connection, sessions: list[dict], notes: list[dict], events: list[dict]):
+def eastern_date(unix_time: float) -> date:
+    return datetime.fromtimestamp(unix_time, EASTERN).date()
+
+
+def week_start(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def date_range(start: date, end: date) -> Iterable[date]:
+    day = start
+    while day <= end:
+        yield day
+        day += timedelta(days=1)
+
+
+def average(values: list[float]) -> float | None:
+    if not values:
+        return None
+    return sum(values) / len(values)
+
+
+def streak_lengths(daily_rows: list[dict], today: date) -> tuple[int, int]:
+    longest = 0
+    running = 0
+    by_date = {date.fromisoformat(row["practice_date"]): row for row in daily_rows}
+
+    for row in daily_rows:
+        if row["has_practice"]:
+            running += 1
+            longest = max(longest, running)
+        else:
+            running = 0
+
+    if by_date.get(today, {}).get("has_practice"):
+        streak_end = today
+    else:
+        streak_end = today - timedelta(days=1)
+    current = 0
+    while by_date.get(streak_end, {}).get("has_practice"):
+        current += 1
+        streak_end -= timedelta(days=1)
+
+    return current, longest
+
+
+def build_daily_practice(sessions: list[dict], today: date | None = None) -> list[dict]:
+    if not sessions:
+        return []
+
+    today = today or datetime.now(EASTERN).date()
+    sessions_by_date: dict[date, list[dict]] = {}
+    for session in sessions:
+        sessions_by_date.setdefault(eastern_date(session["started_at"]), []).append(session)
+
+    first_practice_date = min(sessions_by_date)
+    rows = []
+    for practice_day in date_range(first_practice_date, today):
+        day_sessions = sessions_by_date.get(practice_day, [])
+        durations = [float(session["duration_sec"]) for session in day_sessions]
+        row = {
+            "practice_date": practice_day.isoformat(),
+            "week_start_date": week_start(practice_day).isoformat(),
+            "weekday": practice_day.strftime("%A"),
+            "has_practice": 1 if day_sessions else 0,
+            "session_count": len(day_sessions),
+            "total_session_time_sec": sum(durations),
+            "note_count": sum(int(session["note_count"]) for session in day_sessions),
+            "event_count": sum(int(session["event_count"]) for session in day_sessions),
+            "longest_session_sec": max(durations) if durations else None,
+            "avg_session_sec": average(durations),
+            "first_session_at": min(
+                (float(session["started_at"]) for session in day_sessions),
+                default=None,
+            ),
+            "last_session_at": max(
+                (float(session["ended_at"]) for session in day_sessions),
+                default=None,
+            ),
+        }
+        rows.append(row)
+    return rows
+
+
+def build_weekly_practice(daily_rows: list[dict]) -> list[dict]:
+    weeks: dict[str, list[dict]] = {}
+    for row in daily_rows:
+        weeks.setdefault(row["week_start_date"], []).append(row)
+
+    weekly_rows = []
+    for week_start_date, rows in sorted(weeks.items()):
+        longest_sessions = [
+            float(row["longest_session_sec"])
+            for row in rows
+            if row["longest_session_sec"] is not None
+        ]
+        session_count = sum(int(row["session_count"]) for row in rows)
+        total_session_time = sum(float(row["total_session_time_sec"]) for row in rows)
+        weekly_rows.append(
+            {
+                "week_start_date": week_start_date,
+                "week_end_date": (
+                    date.fromisoformat(week_start_date) + timedelta(days=6)
+                ).isoformat(),
+                "session_count": session_count,
+                "practice_days": sum(int(row["has_practice"]) for row in rows),
+                "total_session_time_sec": total_session_time,
+                "note_count": sum(int(row["note_count"]) for row in rows),
+                "event_count": sum(int(row["event_count"]) for row in rows),
+                "longest_session_sec": max(longest_sessions) if longest_sessions else None,
+                "avg_session_sec": (
+                    total_session_time / session_count if session_count else None
+                ),
+                "avg_daily_time_sec": total_session_time / 7,
+            }
+        )
+    return weekly_rows
+
+
+def build_practice_summary(
+    sessions: list[dict], daily_rows: list[dict], today: date | None = None
+) -> dict:
+    today = today or datetime.now(EASTERN).date()
+    session_durations = [float(session["duration_sec"]) for session in sessions]
+    practice_day_totals = [
+        float(row["total_session_time_sec"]) for row in daily_rows if row["has_practice"]
+    ]
+    current_streak, longest_streak = streak_lengths(daily_rows, today)
+    best_day = max(
+        (row for row in daily_rows if row["has_practice"]),
+        key=lambda row: row["total_session_time_sec"],
+        default=None,
+    )
+    last_practice_date = max(
+        (row["practice_date"] for row in daily_rows if row["has_practice"]),
+        default=None,
+    )
+
+    return {
+        "id": "summary",
+        "total_days_tracked": len(daily_rows),
+        "total_practice_days": len(practice_day_totals),
+        "total_sessions": len(sessions),
+        "total_notes": sum(int(session["note_count"]) for session in sessions),
+        "total_practice_time_sec": sum(session_durations),
+        "avg_session_length_sec": average(session_durations),
+        "median_session_length_sec": median(session_durations) if session_durations else None,
+        "avg_practice_day_time_sec": average(practice_day_totals),
+        "median_practice_day_time_sec": (
+            median(practice_day_totals) if practice_day_totals else None
+        ),
+        "current_streak_days": current_streak,
+        "longest_streak_days": longest_streak,
+        "longest_session_sec": max(session_durations) if session_durations else None,
+        "best_day_date": best_day["practice_date"] if best_day else None,
+        "best_day_time_sec": best_day["total_session_time_sec"] if best_day else None,
+        "last_practice_date": last_practice_date,
+    }
+
+
+def build_rollups(
+    sessions: list[dict], today: date | None = None
+) -> tuple[list[dict], list[dict], dict]:
+    daily_rows = build_daily_practice(sessions, today)
+    weekly_rows = build_weekly_practice(daily_rows)
+    summary_row = build_practice_summary(sessions, daily_rows, today)
+    return daily_rows, weekly_rows, summary_row
+
+
+def write_database(
+    conn: sqlite3.Connection, sessions: list[dict], notes: list[dict], events: list[dict]
+):
     init_db(conn)
+    daily_rows, weekly_rows, summary_row = build_rollups(sessions)
     with conn:
         reset_db(conn)
         conn.executemany(
@@ -318,6 +544,58 @@ def write_database(conn: sqlite3.Connection, sessions: list[dict], notes: list[d
             )
             """,
             events,
+        )
+        conn.executemany(
+            """
+            INSERT INTO daily_practice (
+                practice_date, week_start_date, weekday, has_practice, session_count,
+                total_session_time_sec, note_count, event_count, longest_session_sec,
+                avg_session_sec, first_session_at, last_session_at
+            )
+            VALUES (
+                :practice_date, :week_start_date, :weekday, :has_practice,
+                :session_count, :total_session_time_sec, :note_count, :event_count,
+                :longest_session_sec, :avg_session_sec, :first_session_at,
+                :last_session_at
+            )
+            """,
+            daily_rows,
+        )
+        conn.executemany(
+            """
+            INSERT INTO weekly_practice (
+                week_start_date, week_end_date, session_count, practice_days,
+                total_session_time_sec, note_count, event_count, longest_session_sec,
+                avg_session_sec, avg_daily_time_sec
+            )
+            VALUES (
+                :week_start_date, :week_end_date, :session_count, :practice_days,
+                :total_session_time_sec, :note_count, :event_count,
+                :longest_session_sec, :avg_session_sec, :avg_daily_time_sec
+            )
+            """,
+            weekly_rows,
+        )
+        conn.execute(
+            """
+            INSERT INTO practice_summary (
+                id, total_days_tracked, total_practice_days, total_sessions,
+                total_notes, total_practice_time_sec, avg_session_length_sec,
+                median_session_length_sec, avg_practice_day_time_sec,
+                median_practice_day_time_sec, current_streak_days,
+                longest_streak_days, longest_session_sec, best_day_date,
+                best_day_time_sec, last_practice_date
+            )
+            VALUES (
+                :id, :total_days_tracked, :total_practice_days, :total_sessions,
+                :total_notes, :total_practice_time_sec, :avg_session_length_sec,
+                :median_session_length_sec, :avg_practice_day_time_sec,
+                :median_practice_day_time_sec, :current_streak_days,
+                :longest_streak_days, :longest_session_sec, :best_day_date,
+                :best_day_time_sec, :last_practice_date
+            )
+            """,
+            summary_row,
         )
 
 

@@ -66,11 +66,31 @@ Run it continuously while developing local consumers:
 uv run python src/sessionizer/sessionizer.py --watch --interval-sec 30
 ```
 
-The database contains three tables:
+The database contains raw normalized tables:
 
 - `sessions`: one row per practice session, split by inactivity gaps.
 - `notes`: completed note spans with pitch, velocity, start time, end time, and duration.
 - `midi_events`: normalized raw events for advanced analytics.
+
+It also contains Datasette-friendly roll-up tables:
+
+- `daily_practice`: one row per Eastern calendar day from the first recorded practice date through today. Days without practice are included with zero counts and `NULL` session-specific values.
+- `weekly_practice`: one row per Eastern week, keyed by Monday `week_start_date`.
+- `practice_summary`: one `id = 'summary'` row with lifetime totals, averages, medians, streaks, best day, and last practice date.
+
+Useful SQLite checks after a rebuild:
+
+```bash
+sqlite3 data/practice.sqlite3 "SELECT * FROM practice_summary;"
+sqlite3 data/practice.sqlite3 "SELECT practice_date, has_practice, session_count, total_session_time_sec FROM daily_practice ORDER BY practice_date;"
+sqlite3 data/practice.sqlite3 "SELECT week_start_date, practice_days, session_count, total_session_time_sec FROM weekly_practice ORDER BY week_start_date;"
+```
+
+Verify roll-up behavior with tests:
+
+```bash
+uv run pytest
+```
 
 ## Notes
 
