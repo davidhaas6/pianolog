@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from src.sessionizer import validate_database
+from src.sessionizer import sessionizer
 from src.sessionizer.sessionizer import rebuild, stable_id, write_database
 
 
@@ -52,8 +53,25 @@ def rebuilt_connection(tmp_path: Path) -> sqlite3.Connection:
     return sqlite3.connect(db_path)
 
 
+def candidate_paths(db_path: Path) -> list[Path]:
+    return list(db_path.parent.glob(f".{db_path.name}.*.tmp"))
+
+
 def test_rebuilt_database_passes_validation(tmp_path: Path):
     with rebuilt_connection(tmp_path) as conn:
+        validate_database(conn)
+
+
+def test_rebuild_publishes_valid_database_at_requested_path(tmp_path: Path):
+    input_path = tmp_path / "recording.jsonl"
+    db_path = tmp_path / "practice.sqlite3"
+    write_recording(input_path)
+
+    assert rebuild(input_path, db_path, session_gap_sec=600) == (2, 2, 4)
+    assert db_path.exists()
+    assert candidate_paths(db_path) == []
+
+    with sqlite3.connect(db_path) as conn:
         validate_database(conn)
 
 
@@ -66,6 +84,60 @@ def test_empty_rebuild_passes_validation(tmp_path: Path):
 
     with sqlite3.connect(db_path) as conn:
         validate_database(conn)
+
+
+def test_failed_candidate_validation_preserves_published_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    input_path = tmp_path / "recording.jsonl"
+    db_path = tmp_path / "practice.sqlite3"
+    write_recording(input_path)
+    rebuild(input_path, db_path, session_gap_sec=600)
+
+    with sqlite3.connect(db_path) as conn:
+        prior_counts = conn.execute(
+            "SELECT total_sessions, total_notes FROM practice_summary"
+        ).fetchone()
+
+    input_path.write_text("")
+
+    def reject_candidate(conn: sqlite3.Connection) -> None:
+        raise ValueError("candidate is unhealthy")
+
+    monkeypatch.setattr(sessionizer, "validate_database", reject_candidate)
+
+    with pytest.raises(ValueError, match="candidate is unhealthy"):
+        rebuild(input_path, db_path, session_gap_sec=600)
+
+    assert db_path.exists()
+    assert candidate_paths(db_path) == []
+    with sqlite3.connect(db_path) as conn:
+        validate_database(conn)
+        assert conn.execute(
+            "SELECT total_sessions, total_notes FROM practice_summary"
+        ).fetchone() == prior_counts
+
+
+def test_write_failure_cleans_up_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    input_path = tmp_path / "recording.jsonl"
+    db_path = tmp_path / "practice.sqlite3"
+    write_recording(input_path)
+
+    def fail_write(
+        conn: sqlite3.Connection,
+        sessions: list[dict],
+        notes: list[dict],
+        events: list[dict],
+    ) -> None:
+        raise RuntimeError("write failed")
+
+    monkeypatch.setattr(sessionizer, "write_database", fail_write)
+
+    with pytest.raises(RuntimeError, match="write failed"):
+        rebuild(input_path, db_path, session_gap_sec=600)
+
+    assert not db_path.exists()
+    assert candidate_paths(db_path) == []
 
 
 def test_validation_rejects_missing_required_table():

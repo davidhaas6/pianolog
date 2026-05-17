@@ -715,8 +715,19 @@ def rebuild(input_path: Path, db_path: Path, session_gap_sec: float) -> tuple[in
     paths = discover_jsonl(input_path)
     events = list(iter_events(paths))
     sessions, notes, midi_events = Sessionizer(session_gap_sec).build(events)
-    with connect(db_path) as conn:
-        write_database(conn, sessions, notes, midi_events)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    candidate_path = db_path.with_name(f".{db_path.name}.{uuid.uuid4().hex}.tmp")
+    published = False
+    try:
+        with connect(candidate_path) as conn:
+            write_database(conn, sessions, notes, midi_events)
+        with connect(candidate_path) as conn:
+            validate_database(conn)
+        candidate_path.replace(db_path)
+        published = True
+    finally:
+        if not published:
+            candidate_path.unlink(missing_ok=True)
     return len(sessions), len(notes), len(midi_events)
 
 
