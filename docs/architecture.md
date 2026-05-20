@@ -100,6 +100,7 @@ An empty rebuild is valid when the schema is complete and the summary is the exp
 - Run capture continuously with `uv run src/daemon.py`.
 - Rebuild analytics on demand or in watch mode with `uv run python src/sessionizer/sessionizer.py ...`.
 - Build metadata into the candidate database and validate it before any future publishing or serving step trusts a rebuilt database.
+- Once validated, publish into the existing SQLite file when one already exists so long-running readers such as Datasette stay attached to the current artifact instead of an orphaned pre-rebuild inode.
 - Keep generated recordings and SQLite outputs out of source control; they are runtime data, not source.
 
 ## Extension points

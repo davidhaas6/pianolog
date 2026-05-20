@@ -1145,12 +1145,28 @@ def rebuild(input_path: Path, db_path: Path, session_gap_sec: float) -> tuple[in
             )
         with connect(candidate_path) as conn:
             validate_database(conn)
-        candidate_path.replace(db_path)
+        publish_candidate(candidate_path, db_path)
         published = True
     finally:
         if not published:
-            candidate_path.unlink(missing_ok=True)
+            cleanup_candidate(candidate_path)
     return len(sessions), len(notes), len(midi_events)
+
+
+def cleanup_candidate(candidate_path: Path) -> None:
+    for path in candidate_path.parent.glob(f"{candidate_path.name}*"):
+        path.unlink(missing_ok=True)
+
+
+def publish_candidate(candidate_path: Path, db_path: Path) -> None:
+    """Publish a validated candidate without stranding long-lived readers."""
+    if not db_path.exists():
+        candidate_path.replace(db_path)
+        return
+
+    with connect(candidate_path) as source_conn, connect(db_path) as published_conn:
+        source_conn.backup(published_conn)
+    cleanup_candidate(candidate_path)
 
 
 def parse_args() -> argparse.Namespace:

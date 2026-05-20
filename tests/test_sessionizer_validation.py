@@ -173,6 +173,27 @@ def test_failed_candidate_validation_preserves_published_database(
         ).fetchone() == prior_counts
 
 
+def test_rebuild_refreshes_existing_live_readers(tmp_path: Path):
+    input_path = tmp_path / "recording.jsonl"
+    db_path = tmp_path / "practice.sqlite3"
+    write_recording(input_path)
+    rebuild(input_path, db_path, session_gap_sec=600)
+
+    with sqlite3.connect(db_path) as live_reader:
+        assert live_reader.execute(
+            "SELECT total_notes FROM practice_summary"
+        ).fetchone() == (2,)
+
+        input_path.write_text("")
+        rebuild(input_path, db_path, session_gap_sec=600)
+
+        assert live_reader.execute(
+            "SELECT total_notes FROM practice_summary"
+        ).fetchone() == (0,)
+
+    assert candidate_paths(db_path) == []
+
+
 def test_write_failure_cleans_up_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     input_path = tmp_path / "recording.jsonl"
     db_path = tmp_path / "practice.sqlite3"

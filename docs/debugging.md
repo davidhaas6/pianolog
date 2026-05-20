@@ -96,6 +96,6 @@ sqlite3 data/practice.sqlite3 "SELECT * FROM practice_summary;"
 - Nonzero `skipped_invalid_event_count`: the rebuild succeeded, but some non-empty input rows were malformed and ignored.
 - Expected JSONL file missing from `rebuild_sources`: it was not discovered from the input path used for that rebuild.
 - New raw recordings exist, but `rebuilt_at_utc` is old: the rebuild job has not run successfully.
-- Rebuild command fails but the published DB still looks old: expected safety behavior. Rebuilds are created as candidates and only replace the published DB after validation passes.
+- Rebuild command fails but the published DB still looks old: expected safety behavior. Rebuilds are created as candidates and only publish after validation passes.
 
 The raw JSONL files remain the source of truth. The SQLite database is a derived artifact; debug by first asking whether the artifact is fresh, then whether it included the source files you expected, then whether the raw files themselves contain the events you expected.
