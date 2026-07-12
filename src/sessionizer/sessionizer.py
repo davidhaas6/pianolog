@@ -32,7 +32,7 @@ except ModuleNotFoundError:
 log = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = (constants.PROJECT_ROOT / "data" / "practice.sqlite3").resolve()
-DEFAULT_SESSION_GAP_SEC = 10 * 60
+DEFAULT_SESSION_GAP_SEC = 5 * 60
 EASTERN = ZoneInfo("America/New_York")
 REQUIRED_TABLES = {
     "sessions",
@@ -125,10 +125,14 @@ def iter_events(paths: Iterable[Path]) -> Iterable[RecordedEvent]:
                 try:
                     yield RecordedEvent.from_json_line(line, path, line_number)
                 except (KeyError, ValueError, json.JSONDecodeError) as e:
-                    log.warning("Skipping invalid event in %s:%s: %s", path, line_number, e)
+                    log.warning(
+                        "Skipping invalid event in %s:%s: %s", path, line_number, e
+                    )
 
 
-def load_events(paths: Iterable[Path]) -> tuple[list[RecordedEvent], list[SourceMetadata]]:
+def load_events(
+    paths: Iterable[Path],
+) -> tuple[list[RecordedEvent], list[SourceMetadata]]:
     events = []
     source_metadata = []
     for path in paths:
@@ -143,7 +147,9 @@ def load_events(paths: Iterable[Path]) -> tuple[list[RecordedEvent], list[Source
                     event = RecordedEvent.from_json_line(line, path, line_number)
                 except (KeyError, ValueError, json.JSONDecodeError) as e:
                     metadata.skipped_invalid_event_count += 1
-                    log.warning("Skipping invalid event in %s:%s: %s", path, line_number, e)
+                    log.warning(
+                        "Skipping invalid event in %s:%s: %s", path, line_number, e
+                    )
                     continue
                 events.append(event)
                 metadata.record_event(event)
@@ -376,13 +382,13 @@ def validate_database(conn: sqlite3.Connection) -> None:
     """Raise ValueError when a rebuilt analytics database is not safe to serve."""
     existing_tables = {
         row[0]
-        for row in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'"
-        )
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     }
     missing_tables = REQUIRED_TABLES - existing_tables
     if missing_tables:
-        raise ValueError(f"missing required tables: {', '.join(sorted(missing_tables))}")
+        raise ValueError(
+            f"missing required tables: {', '.join(sorted(missing_tables))}"
+        )
 
     integrity_rows = [row[0] for row in conn.execute("PRAGMA integrity_check")]
     if integrity_rows != ["ok"]:
@@ -536,7 +542,9 @@ def validate_database(conn: sqlite3.Connection) -> None:
     if orphaned_windows:
         raise ValueError("tempo_windows are not linked to phrase_attempts consistently")
 
-    quality_count = conn.execute("SELECT COUNT(*) FROM daily_practice_quality").fetchone()[0]
+    quality_count = conn.execute(
+        "SELECT COUNT(*) FROM daily_practice_quality"
+    ).fetchone()[0]
     daily_count = conn.execute("SELECT COUNT(*) FROM daily_practice").fetchone()[0]
     if quality_count != daily_count:
         raise ValueError("daily_practice_quality rows do not match daily_practice")
@@ -585,7 +593,9 @@ class Sessionizer:
     def __init__(self, session_gap_sec: float = DEFAULT_SESSION_GAP_SEC):
         self.session_gap_sec = session_gap_sec
 
-    def build(self, events: Iterable[RecordedEvent]) -> tuple[list[dict], list[dict], list[dict]]:
+    def build(
+        self, events: Iterable[RecordedEvent]
+    ) -> tuple[list[dict], list[dict], list[dict]]:
         sessions = []
         notes = []
         midi_events = []
@@ -593,7 +603,9 @@ class Sessionizer:
         active_notes = {}
         previous_event = None
 
-        for event in sorted(events, key=lambda e: (e.unix_time, e.source_file, e.source_line)):
+        for event in sorted(
+            events, key=lambda e: (e.unix_time, e.source_file, e.source_line)
+        ):
             if self._starts_new_session(previous_event, event):
                 if current:
                     self._flush_active_notes(current["id"], active_notes, notes)
@@ -615,7 +627,9 @@ class Sessionizer:
 
         return sessions, notes, midi_events
 
-    def _starts_new_session(self, previous: RecordedEvent | None, event: RecordedEvent) -> bool:
+    def _starts_new_session(
+        self, previous: RecordedEvent | None, event: RecordedEvent
+    ) -> bool:
         if previous is None:
             return True
         return event.unix_time - previous.unix_time > self.session_gap_sec
@@ -634,7 +648,9 @@ class Sessionizer:
 
     def _finish_session(self, session: dict, notes: list[dict]):
         session["duration_sec"] = round(session["ended_at"] - session["started_at"], 6)
-        session["note_count"] = sum(1 for note in notes if note["session_id"] == session["id"])
+        session["note_count"] = sum(
+            1 for note in notes if note["session_id"] == session["id"]
+        )
 
     def _event_row(self, event: RecordedEvent, session_id: str) -> dict:
         return {
@@ -653,13 +669,23 @@ class Sessionizer:
             "raw_json": event.raw_json,
         }
 
-    def _track_note(self, event: RecordedEvent, session_id: str, active_notes: dict, notes: list[dict]):
+    def _track_note(
+        self,
+        event: RecordedEvent,
+        session_id: str,
+        active_notes: dict,
+        notes: list[dict],
+    ):
         key = (getattr(event.msg, "channel", None), getattr(event.msg, "note", None))
         if is_note_start(event.msg):
             active_notes.setdefault(key, []).append(event)
             return
 
-        if not is_note_end(event.msg) or key not in active_notes or not active_notes[key]:
+        if (
+            not is_note_end(event.msg)
+            or key not in active_notes
+            or not active_notes[key]
+        ):
             return
 
         start = active_notes[key].pop(0)
@@ -679,7 +705,9 @@ class Sessionizer:
             }
         )
 
-    def _flush_active_notes(self, session_id: str, active_notes: dict, notes: list[dict]):
+    def _flush_active_notes(
+        self, session_id: str, active_notes: dict, notes: list[dict]
+    ):
         for pending_events in active_notes.values():
             for start in pending_events:
                 notes.append(
@@ -751,7 +779,9 @@ def build_daily_practice(sessions: list[dict], today: date | None = None) -> lis
     today = today or datetime.now(EASTERN).date()
     sessions_by_date: dict[date, list[dict]] = {}
     for session in sessions:
-        sessions_by_date.setdefault(eastern_date(session["started_at"]), []).append(session)
+        sessions_by_date.setdefault(eastern_date(session["started_at"]), []).append(
+            session
+        )
 
     first_practice_date = min(sessions_by_date)
     rows = []
@@ -807,7 +837,9 @@ def build_weekly_practice(daily_rows: list[dict]) -> list[dict]:
                 "total_session_time_sec": total_session_time,
                 "note_count": sum(int(row["note_count"]) for row in rows),
                 "event_count": sum(int(row["event_count"]) for row in rows),
-                "longest_session_sec": max(longest_sessions) if longest_sessions else None,
+                "longest_session_sec": max(longest_sessions)
+                if longest_sessions
+                else None,
                 "avg_session_sec": (
                     total_session_time / session_count if session_count else None
                 ),
@@ -823,7 +855,9 @@ def build_practice_summary(
     today = today or datetime.now(EASTERN).date()
     session_durations = [float(session["duration_sec"]) for session in sessions]
     practice_day_totals = [
-        float(row["total_session_time_sec"]) for row in daily_rows if row["has_practice"]
+        float(row["total_session_time_sec"])
+        for row in daily_rows
+        if row["has_practice"]
     ]
     current_streak, longest_streak = streak_lengths(daily_rows, today)
     best_day = max(
@@ -844,7 +878,9 @@ def build_practice_summary(
         "total_notes": sum(int(session["note_count"]) for session in sessions),
         "total_practice_time_sec": sum(session_durations),
         "avg_session_length_sec": average(session_durations),
-        "median_session_length_sec": median(session_durations) if session_durations else None,
+        "median_session_length_sec": median(session_durations)
+        if session_durations
+        else None,
         "avg_practice_day_time_sec": average(practice_day_totals),
         "median_practice_day_time_sec": (
             median(practice_day_totals) if practice_day_totals else None
@@ -892,7 +928,9 @@ def build_rebuild_status(
         "input_path": str(input_path),
         "session_gap_sec": session_gap_sec,
         "source_file_count": len(source_metadata),
-        "source_line_count": sum(metadata.source_line_count for metadata in source_metadata),
+        "source_line_count": sum(
+            metadata.source_line_count for metadata in source_metadata
+        ),
         "accepted_event_count": sum(
             metadata.accepted_event_count for metadata in source_metadata
         ),
@@ -1118,7 +1156,9 @@ def write_database(
         )
 
 
-def rebuild(input_path: Path, db_path: Path, session_gap_sec: float) -> tuple[int, int, int]:
+def rebuild(
+    input_path: Path, db_path: Path, session_gap_sec: float
+) -> tuple[int, int, int]:
     paths = discover_jsonl(input_path)
     events, source_metadata = load_events(paths)
     sessions, notes, midi_events = Sessionizer(session_gap_sec).build(events)
@@ -1170,11 +1210,15 @@ def publish_candidate(candidate_path: Path, db_path: Path) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Build a SQLite practice database from MIDI JSONL recordings.")
+    parser = argparse.ArgumentParser(
+        description="Build a SQLite practice database from MIDI JSONL recordings."
+    )
     parser.add_argument("--input", type=Path, default=constants.DEFAULT_SESSION_DIR)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
     parser.add_argument("--gap-sec", type=float, default=DEFAULT_SESSION_GAP_SEC)
-    parser.add_argument("--watch", action="store_true", help="rebuild continuously for local services")
+    parser.add_argument(
+        "--watch", action="store_true", help="rebuild continuously for local services"
+    )
     parser.add_argument("--interval-sec", type=float, default=30)
     return parser.parse_args()
 
@@ -1183,7 +1227,9 @@ def main():
     logging.basicConfig(stream=sys.stdout, level=logging.INFO)
     args = parse_args()
     while True:
-        session_count, note_count, event_count = rebuild(args.input, args.db, args.gap_sec)
+        session_count, note_count, event_count = rebuild(
+            args.input, args.db, args.gap_sec
+        )
         log.info(
             "Wrote %s sessions, %s notes, and %s events to %s",
             session_count,
