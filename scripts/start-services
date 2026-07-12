@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+UV_BIN="/Users/ops/.local/bin/uv"
+LOG_DIR="$PROJECT_ROOT/data/logs"
+
+require_dependencies() {
+  if ! command -v screen >/dev/null 2>&1; then
+    echo "screen is required but was not found on PATH." >&2
+    exit 1
+  fi
+
+  if [[ ! -x "$UV_BIN" ]]; then
+    echo "uv was not found at $UV_BIN." >&2
+    exit 1
+  fi
+}
+
+screen_running() {
+  screen -S "$1" -X select . >/dev/null 2>&1
+}
+
+start_service() {
+  local name="$1"
+  local log_file="$2"
+  shift 2
+
+  if screen_running "$name"; then
+    echo "$name is already running."
+    return
+  fi
+
+  screen -dmS "$name" bash -c '
+    log_file="$1"
+    shift
+    exec "$@" >>"$log_file" 2>&1
+  ' _ "$log_file" "$@"
+  echo "Started $name."
+}
+
+require_dependencies
+mkdir -p "$LOG_DIR"
+cd "$PROJECT_ROOT"
+
+start_service midi-recorder "$LOG_DIR/recorder.log" \
+  "$UV_BIN" run --frozen src/daemon.py
+
+start_service midi-sessionizer "$LOG_DIR/sessionizer.log" \
+  "$UV_BIN" run --frozen python src/sessionizer/sessionizer.py \
+  --input data/sessions \
+  --db data/practice.sqlite3 \
+  --watch \
+  --interval-sec 30
+
+start_service midi-datasette "$LOG_DIR/datasette.log" \
+  "$UV_BIN" run --frozen datasette serve data/practice.sqlite3 \
+  --host 0.0.0.0 \
+  --port 8001

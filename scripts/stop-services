@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+screen_running() {
+  screen -S "$1" -X select . >/dev/null 2>&1
+}
+
+stop_service() {
+  local name="$1"
+  local _
+
+  if ! screen_running "$name"; then
+    echo "$name is not running."
+    return
+  fi
+
+  screen -S "$name" -X stuff $'\003'
+  for _ in {1..50}; do
+    if ! screen_running "$name"; then
+      echo "Stopped $name."
+      return
+    fi
+    sleep 0.1
+  done
+
+  screen -S "$name" -X quit
+  echo "Force-stopped $name after it did not exit on Ctrl-C."
+}
+
+if ! command -v screen >/dev/null 2>&1; then
+  echo "screen is required but was not found on PATH." >&2
+  exit 1
+fi
+
+stop_service midi-recorder
+stop_service midi-sessionizer
+stop_service midi-datasette

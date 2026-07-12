@@ -39,8 +39,35 @@ uv run python src/sessionizer/sessionizer.py --input data/sessions --db data/pra
 To serve the resulting dataset locally with Datasette:
 
 ```bash
-uv run datasette serve data/practice.sqlite3 --host 0.0.0.0 --port 8001
+uv run datasette serve data/practice.sqlite3 --host 127.0.0.1 --port 8001
 ```
+
+## Run local services
+
+For a persistent local setup, start the recorder, continuous sessionizer, and
+localhost-only Datasette as detached `screen` sessions:
+
+```bash
+./scripts/start-services
+./scripts/status-services
+```
+
+The three sessions are named `midi-recorder`, `midi-sessionizer`, and
+`midi-datasette`. Re-running `start-services` leaves already-running sessions
+alone. Attach to one for live output with `screen -r midi-recorder`, then
+detach without stopping it using `Ctrl-a d`.
+
+Logs are written to `data/logs/`. Stop every managed service with:
+
+```bash
+./scripts/stop-services
+```
+
+The stop command sends `Ctrl-C` to each session first, allowing the recorder
+to release its single-instance lock before the session is closed.
+
+This is a lightweight local workflow, not a supervisor: a service that exits
+unexpectedly stays stopped until `./scripts/start-services` is run again.
 
 ## How it works
 
