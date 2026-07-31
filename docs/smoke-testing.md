@@ -80,24 +80,46 @@ This smoke test is intentionally small. It proves the main path works end to end
 
 ## 5. Smoke test managed services
 
-Start the recorder, sessionizer watch loop, and local Datasette:
+The LaunchAgents must be installed in an active macOS GUI login session. Load
+the sessionizer first, then verify its first rebuild before loading consumers:
 
 ```bash
-./scripts/start-services
+mkdir -p data/logs "$HOME/Library/LaunchAgents"
+cp launchd/com.midi-sink.*.plist "$HOME/Library/LaunchAgents/"
+plutil -lint "$HOME/Library/LaunchAgents/"com.midi-sink.*.plist
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.sessionizer.plist"
+uv run python -c 'import sqlite3; from src.sessionizer import validate_database; conn = sqlite3.connect("data/practice.sqlite3"); validate_database(conn); conn.close()'
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.datasette.plist"
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.recorder.plist"
 ./scripts/status-services
 ```
 
-Confirm that `midi-recorder`, `midi-sessionizer`, and `midi-datasette` are
-running, and that Datasette is healthy at `http://127.0.0.1:8001/`. Run
-`./scripts/start-services` a second time to confirm it does not create
-duplicate sessions. When finished, stop all managed services:
+Confirm that all three services are `running`, each resource owner PID matches
+its launchd PID, the database is valid, and Datasette is healthy at
+`http://127.0.0.1:8001/`.
+
+Test restart supervision on one worker and confirm that its PID changes:
 
 ```bash
-./scripts/stop-services
+old_pid="$(launchctl print gui/$(id -u)/com.midi-sink.datasette | awk '/^[[:space:]]*pid = / {print $3}')"
+launchctl kickstart -k gui/$(id -u)/com.midi-sink.datasette
+sleep 11
+new_pid="$(launchctl print gui/$(id -u)/com.midi-sink.datasette | awk '/^[[:space:]]*pid = / {print $3}')"
+printf 'old PID: %s; new PID: %s\n' "$old_pid" "$new_pid"
+./scripts/status-services
 ```
 
-To inspect a service interactively, attach with `screen -r midi-recorder` and
-detach with `Ctrl-a d`.
+Finally, prove that unloading—not process exit—is what stops restarts:
 
-After stopping, run `./scripts/status-services`; all three services should be
-reported as stopped and Datasette should be unavailable.
+```bash
+launchctl bootout gui/$(id -u)/com.midi-sink.datasette
+sleep 11
+./scripts/status-services
+```
+
+Datasette should be `unloaded`, port 8001 should have no owner, and HTTP should
+be unavailable. Reload it when the test is complete:
+
+```bash
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.datasette.plist"
+```

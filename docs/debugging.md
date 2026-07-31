@@ -2,15 +2,21 @@
 
 ## Recorder sanity checks
 
-Before debugging stale or strange analytics, make sure raw capture itself is sane. Only one recorder daemon should be running at a time:
+Before debugging stale or strange analytics, check launchd and actual resource
+ownership together:
 
 ```bash
-ps aux | grep '[d]aemon.py'
+./scripts/status-services
+launchctl print gui/$(id -u)/com.midi-sink.recorder
+lsof -F pfnl -- data/daemon.lock
 ```
 
-Expected: at most one `uv run src/daemon.py` parent plus its paired Python child.
+Expected: the recorder is `running`, and its launchd PID is the sole flock
+holder reported by the dashboard.
 
-The daemon holds `data/daemon.lock` while it is alive. If a second recorder is launched, it should log:
+`data/daemon.lock` is permanent. Its PID text can remain stale after shutdown;
+only the advisory flock reported by `lsof` proves live ownership. If a second
+recorder is launched while the flock is held, it should log:
 
 ```text
 Recorder already running; exiting.
@@ -18,16 +24,19 @@ Recorder already running; exiting.
 
 That guard exists because concurrent recorder instances can write duplicate events into the same daily JSONL file and poison everything downstream.
 
-If you intentionally need to stop all recorder processes before restarting cleanly:
+Restart the managed recorder through launchd:
 
 ```bash
-pkill -f 'src/daemon.py'
+launchctl kickstart -k gui/$(id -u)/com.midi-sink.recorder
 ```
 
-Then start one fresh instance:
+To run the recorder manually for debugging, unload the LaunchAgent first so
+`KeepAlive` cannot create a competing process. Reload it afterward:
 
 ```bash
+launchctl bootout gui/$(id -u)/com.midi-sink.recorder
 uv run src/daemon.py
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.recorder.plist"
 ```
 
 The pipeline has four useful checkpoints:

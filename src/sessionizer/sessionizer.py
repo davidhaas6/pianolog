@@ -4,9 +4,10 @@ import argparse
 import json
 import logging
 import math
+import signal
 import sqlite3
 import sys
-import time
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -1223,10 +1224,16 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def main():
-    logging.basicConfig(stream=sys.stdout, level=logging.INFO)
-    args = parse_args()
-    while True:
+def install_signal_handlers(termination_event: threading.Event) -> None:
+    def request_termination(_signum, _frame):
+        termination_event.set()
+
+    signal.signal(signal.SIGINT, request_termination)
+    signal.signal(signal.SIGTERM, request_termination)
+
+
+def run_loop(args: argparse.Namespace, termination_event: threading.Event) -> None:
+    while not termination_event.is_set():
         session_count, note_count, event_count = rebuild(
             args.input, args.db, args.gap_sec
         )
@@ -1239,7 +1246,17 @@ def main():
         )
         if not args.watch:
             return
-        time.sleep(args.interval_sec)
+        # If termination arrived during rebuild, do not begin another iteration.
+        if termination_event.wait(args.interval_sec):
+            return
+
+
+def main():
+    logging.basicConfig(stream=sys.stdout, level=logging.INFO)
+    args = parse_args()
+    termination_event = threading.Event()
+    install_signal_handlers(termination_event)
+    run_loop(args, termination_event)
 
 
 if __name__ == "__main__":

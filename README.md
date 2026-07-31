@@ -44,30 +44,40 @@ uv run datasette serve data/practice.sqlite3 --host 127.0.0.1 --port 8001
 
 ## Run local services
 
-For a persistent local setup, start the recorder, continuous sessionizer, and
-localhost-only Datasette as detached `screen` sessions:
+For a persistent local setup, install the three per-user LaunchAgents. The log
+directory must exist before they are loaded:
 
 ```bash
-./scripts/start-services
+mkdir -p data/logs "$HOME/Library/LaunchAgents"
+cp launchd/com.midi-sink.*.plist "$HOME/Library/LaunchAgents/"
+plutil -lint "$HOME/Library/LaunchAgents/"com.midi-sink.*.plist
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.sessionizer.plist"
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.datasette.plist"
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.recorder.plist"
+```
+
+These jobs run in the active `ops` macOS GUI login domain. An SSH-only login
+does not create that domain. `KeepAlive` makes launchd restart a worker after
+every exit while its job remains loaded.
+
+Use the dashboard to compare launchd's process IDs with the resources each
+worker is supposed to own:
+
+```bash
 ./scripts/status-services
 ```
 
-The three sessions are named `midi-recorder`, `midi-sessionizer`, and
-`midi-datasette`. Re-running `start-services` leaves already-running sessions
-alone. Attach to one for live output with `screen -r midi-recorder`, then
-detach without stopping it using `Ctrl-a d`.
-
-Logs are written to `data/logs/`. Stop every managed service with:
+Use `launchctl`, not wrapper scripts, for lifecycle control:
 
 ```bash
-./scripts/stop-services
+launchctl print gui/$(id -u)/com.midi-sink.recorder
+launchctl kickstart -k gui/$(id -u)/com.midi-sink.recorder
+launchctl bootout gui/$(id -u)/com.midi-sink.recorder
 ```
 
-The stop command sends `Ctrl-C` to each session first, allowing the recorder
-to release its single-instance lock before the session is closed.
-
-This is a lightweight local workflow, not a supervisor: a service that exits
-unexpectedly stays stopped until `./scripts/start-services` is run again.
+See [`docs/launchd-services.md`](docs/launchd-services.md) for the complete,
+project-specific model, including shutdown, locks, logging, rotation, and
+recovery.
 
 ## How it works
 
@@ -102,6 +112,9 @@ Recorder already running; exiting.
 ```
 
 That guardrail matters: two recorders writing to the same logs can duplicate events and poison later analytics.
+The file itself is permanent. Its PID text is replaced only after the advisory
+flock is acquired and intentionally remains stale after shutdown; only the
+kernel-held flock proves ownership.
 
 ### Rebuild and analysis
 

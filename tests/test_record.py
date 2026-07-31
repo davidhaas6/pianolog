@@ -62,3 +62,24 @@ def test_recorder_start_opens_port_after_successful_probe(monkeypatch):
     assert recorder.start() is True
     assert recorder.midiin.opened is True
     assert recorder.midiin.callback is not None
+
+
+def test_recorder_stop_cancels_callbacks_before_closing_port(monkeypatch):
+    actions = []
+
+    class FakeMidiIn:
+        def cancel_callback(self):
+            actions.append("cancel_callback")
+
+        def close_port(self):
+            actions.append("close_port")
+
+    monkeypatch.setattr(
+        record.subprocess, "run", lambda *args, **kwargs: completed_probe(0)
+    )
+    monkeypatch.setattr(record.rtmidi, "MidiIn", FakeMidiIn)
+
+    recorder = record.Recorder()
+    recorder.stop()
+
+    assert actions == ["cancel_callback", "close_port"]
