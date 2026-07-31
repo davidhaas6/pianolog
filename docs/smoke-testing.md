@@ -77,3 +77,27 @@ Expected signs of life:
 - Rebuild succeeds but analytics look stale: compare `rebuilt_at_utc` with `last_source_event_at`, then inspect `rebuild_sources`.
 
 This smoke test is intentionally small. It proves the main path works end to end without trying to replace the full regression suite.
+
+## 5. Smoke test managed services
+
+Start the recorder, sessionizer watch loop, and local Datasette:
+
+```bash
+./scripts/start-services
+./scripts/status-services
+```
+
+Confirm that `midi-recorder`, `midi-sessionizer`, and `midi-datasette` are
+running, and that Datasette is healthy at `http://127.0.0.1:8001/`. Run
+`./scripts/start-services` a second time to confirm it does not create
+duplicate sessions. When finished, stop all managed services:
+
+```bash
+./scripts/stop-services
+```
+
+To inspect a service interactively, attach with `screen -r midi-recorder` and
+detach with `Ctrl-a d`.
+
+After stopping, run `./scripts/status-services`; all three services should be
+reported as stopped and Datasette should be unavailable.

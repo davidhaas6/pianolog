@@ -16,3 +16,9 @@ wheels/
 *.sqlite3
 backups/
 data/daemon.lock
+data/faber-adult-2-midi
+data/phrase-map-prototype/
+data/logs/*
+data/sessions/*
+docs/local/
+data/*.tmp

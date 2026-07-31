@@ -1,5 +1,6 @@
 import dataclasses
 import logging
+import subprocess
 import sys
 import time
 import uuid
@@ -45,12 +46,34 @@ class MidiInputHandler:
 
 class Recorder:
     def __init__(self):
-        self.midiin = rtmidi.MidiIn()
+        self.midiin = None
+        if self._probe_rtmidi():
+            self.midiin = rtmidi.MidiIn()
         self.recorder_id = str(uuid.uuid4().hex)[:16]
         self.t_last_message = None
         self.queue = Queue[MidiEvent]()
 
+    @staticmethod
+    def _probe_rtmidi() -> bool:
+        """Check that RtMidi can initialize without risking this process."""
+        probe = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import rtmidi; rtmidi.MidiIn().get_ports()",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.returncode:
+            logging.error("RtMidi probe failed: %s", probe.stderr.strip())
+            return False
+        return True
+
     def open(self):
+        if self.midiin is None:
+            return False
         if self.midiin.is_port_open():
             logging.warning("Port already open")
             return True
@@ -67,6 +90,8 @@ class Recorder:
         return True
 
     def stop(self):
+        if self.midiin is None:
+            return
         self.midiin.cancel_callback()
         self.midiin.close_port()
 
