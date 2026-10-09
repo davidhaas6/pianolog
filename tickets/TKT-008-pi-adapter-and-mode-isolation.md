@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Epic | [EPIC-001](EPIC-piano-tutor.md) |
-| Status | ready |
+| Status | done |
 | Depends on | [TKT-000](TKT-000-scaffold-piano-tutor-workspace.md), [TKT-002](TKT-002-read-only-practice-tools.md) |
 | Blocks | [TKT-004](TKT-004-scheduled-daily-brief.md) (headless tool use), [TKT-005](TKT-005-score-aware-coaching.md), [TKT-006](TKT-006-closed-loop-drill-tracking.md) |
 | Suggested order | 2 (after TKT-002) |
@@ -133,4 +133,44 @@ pi --verbose 2>&1 | grep -i piano-practice && echo "UNEXPECTED" || echo "not dis
 
 ## Work log
 
-<!-- Agents: append dated entries here. -->
+### 2026-10-09 — TKT-008 Pi tool adapter and mode isolation
+
+Committed in `piano-tutor` (9d3c33a):
+
+- `tutor/extensions/piano-practice.ts`: registers `practice_query`,
+  `practice_stats`, `phrase_compare`, and `rebuild_practice_db` as thin
+  adapters over `python -m src.tutor.tools`. Interpreter resolved once
+  (`$MIDI_SINK_ROOT/.venv/bin/python`, else `uv run python`), argv arrays only,
+  120 s timeout, stderr surfaced on non-zero exit, CLI JSON returned verbatim.
+- `tutor/extensions/guard.ts`: pure `isTutorMode` / `destructiveBashReason`
+  helpers plus `registerReadOnlyGuard`, which blocks `edit`, `write`, and
+  destructive `bash` only while `PIANO_TUTOR_MODE=1` is exported.
+- `scripts/lib.sh`: exports `PIANO_TUTOR_MODE=1` and adds
+  `rebuild_practice_db` to the conditional allowlist (four tools, never
+  `bash`/`edit`/`write`).
+- `README.md`: documents the adapter and guard.
+
+The extension lives in `piano-tutor/tutor/extensions/`, not a `.pi/` discovery
+path, and is loaded only by `scripts/piano-pi` via `-e`.
+
+Commands run and results:
+
+```
+cd /Users/ops/projects/piano-tutor
+bash -n scripts/lib.sh scripts/piano-pi                                  # OK
+./scripts/piano-pi --dry-run                                             # -e .../piano-practice.ts; --tools read,practice_query,practice_stats,phrase_compare,rebuild_practice_db
+node --input-type=module -e '... guard.ts ...'                           # rm/mv/git commit/redirect/sed -i blocked; ls/cat/git status allowed
+./scripts/piano-pi -p "Call practice_stats lifetime ..."             # tool returned exact CLI JSON (evidence_tier=fact, source_rebuild_id=...)
+PIANO_TUTOR_MODE=1 pi -e .../piano-practice.ts -t read,bash -p "run rm -rf"  # bash blocked: "Tutor sessions are read-only: file deletion is not allowed."
+cd /Users/ops/projects/midi-sink
+pi --verbose --no-session -p "Reply OK" | grep -i piano-practice          # not discovered (expected)
+```
+
+Notes / follow-ups:
+
+- Re-run the `/daily-brief`, `/drill-plan`, `/deep-review`, `/avoidance-audit`
+  real-data verification now that `practice_*` tools exist (the TKT-001
+  deferred item). That grounding pass is the remaining follow-up.
+- TKT-005 and TKT-006 add `passage_progress`, `drill_assign`, and `drill_review`
+  adapters in this same file.
+
