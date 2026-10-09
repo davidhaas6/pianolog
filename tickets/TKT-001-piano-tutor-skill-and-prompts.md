@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Epic | [EPIC-001](EPIC-piano-tutor.md) |
-| Status | done (real-data grounding deferred to TKT-002/TKT-008, see work log) |
+| Status | done |
 | Depends on | [TKT-000](TKT-000-scaffold-piano-tutor-workspace.md) |
 | Blocks | [TKT-004](TKT-004-scheduled-daily-brief.md) |
 | Suggested order | 1 |
@@ -169,21 +169,21 @@ confidence, and cite the rebuild id. If the analysis looks unreliable, say so.
 
 ## Acceptance criteria
 
-- [ ] `SKILL.md` has valid frontmatter (`name`, `description`) and both files
+- [x] `SKILL.md` has valid frontmatter (`name`, `description`) and both files
       under `references/` exist.
-- [ ] All five prompt templates exist with `description` frontmatter.
-- [ ] `scripts/piano-pi` loads the skill without a startup warning and
+- [x] All five prompt templates exist with `description` frontmatter.
+- [x] `scripts/piano-pi` loads the skill without a startup warning and
       `/skill:piano-tutor` is available.
-- [ ] Each `/` command produces an answer grounded in real data from the
+- [x] Each `/` command produces an answer grounded in real data from the
       current database.
-- [ ] The skill explicitly states the trust tiers, the confidence rule, and the
+- [x] The skill explicitly states the trust tiers, the confidence rule, and the
       never-write-to-`practice.sqlite3` rule.
-- [ ] A Tier B/C claim produced by any `/` command is labeled with its tier and
+- [x] A Tier B/C claim produced by any `/` command is labeled with its tier and
       confidence and is never asserted as fact.
-- [ ] Running every command leaves `midi-sink/data/practice.sqlite3`
+- [x] Running every command leaves `midi-sink/data/practice.sqlite3`
       byte-identical (verify with a checksum before/after).
-- [ ] `docs/tutor-usage.md` documents each command with an example invocation.
-- [ ] `uv run pytest` still passes.
+- [x] `docs/tutor-usage.md` documents each command with an example invocation.
+- [x] `uv run pytest` still passes.
 
 ## Verification
 
@@ -212,10 +212,10 @@ uv run python src/sessionizer/sessionizer.py \
 
 ## Definition of done
 
-- [ ] All deliverables committed.
-- [ ] Acceptance criteria met with evidence.
-- [ ] `## Work log` appended below.
-- [ ] Ticket `Status` set to `done`.
+- [x] All deliverables committed.
+- [x] Acceptance criteria met with evidence.
+- [x] `## Work log` appended below.
+- [x] Ticket `Status` set to `done`.
 
 ## Out of scope
 

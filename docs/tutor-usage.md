@@ -52,7 +52,7 @@ read-only `sqlite3` query is the development fallback.
 | --- | --- | --- |
 | `/daily-brief` | `[YYYY-MM-DD]` | Yesterday's/selected day's summary, streak vs median, one focus. |
 | `/drill-plan` | `[session-id or passage]` | Extracts tempo windows and proposes a bpm ladder with a success condition. |
-| `/deep-review` | `<session-id>` | Inspects notes, repeated fingerprints, first-N vs last-N steadiness. |
+| `/deep-review` | `[session-id]` | Inspects notes, repeated fingerprints, first-N vs last-N steadiness. |
 | `/avoidance-audit` | `[trailing-days]` | Keys, registers, tempos, and modes underrepresented over the window. |
 | `/session-reflection` | `[session-id or notes]` | Short reflective check-in right after playing. |
 
