@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Epic | [EPIC-001](EPIC-piano-tutor.md) |
-| Status | ready |
+| Status | done |
 | Depends on | — |
 | Blocks | [TKT-005](TKT-005-score-aware-coaching.md) |
 | Suggested order | 1 (parallel with TKT-001 and TKT-003) |
@@ -214,4 +214,42 @@ uv run pytest
 
 ## Work log
 
-<!-- Agents: append dated entries here. -->
+### 2026-10-09 — TKT-002 read-only practice tools
+
+Added `src/tutor/`:
+
+- `db.py`: `open_readonly` (SQLite `mode=ro` URI), `connect_readonly`,
+  `assert_read_only_sql` (comment stripping, single-statement check, forbidden
+  keyword check), `run_query` with Python-side row cap (default 200, hard max
+  1000) and truncation reporting, plus `ReadOnlyViolation` / `DatabaseNotFound`.
+- `queries.py`: `practice_stats` (`day`/`week`/`lifetime`/`trailing`, Tier A
+  facts, experimental `daily_practice_quality` slice, zero-day synthesis) and
+  `phrase_compare` (fingerprint grouping, first/last-half steadiness and BPM,
+  hesitation delta, `mean_confidence`, trend label, `insufficient_data` kept).
+- `tools.py`: JSON CLI (`query`, `stats`, `phrase-compare`, `rebuild`) and
+  `rebuild_practice_db`, which calls `src.sessionizer.rebuild` (validated
+  candidate before publish) and returns structured errors.
+- `docs/tutor-tools.md`: tool reference, safety model, and trust contract.
+
+Tests: `tests/test_tutor_dbreadonly.py` (guard, read-only enforcement, cap) and
+`tests/test_tutor_queries.py` (all stats scopes incl. empty DB, phrase
+comparison incl. no-window groups, rebuild publish/preserve semantics, CLI JSON
+and failure contracts).
+
+Commands run:
+
+```
+uv run pytest tests/test_tutor_dbreadonly.py tests/test_tutor_queries.py -q   # 50 passed
+uv run python -m src.tutor.tools stats --scope lifetime                      # valid JSON, evidence_tier=fact
+uv run python -m src.tutor.tools phrase-compare --min-attempts 3 | head      # valid JSON, evidence_tier=experimental
+uv run python -m src.tutor.tools query --sql "DELETE FROM sessions"          # exit 1, stderr error
+uv run pytest -q                                                             # 124 passed
+```
+
+Notes / follow-ups:
+
+- `practice.sqlite3` is large (~590 MB); `phrase-compare` scans all attempts on
+  an unfiltered call. Fine for now; consider a date-window default if latency
+  becomes a problem.
+- The Pi-facing adapter for these subcommands is still TKT-008.
+
