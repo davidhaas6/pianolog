@@ -290,3 +290,24 @@ Follow-ups:
   around a single command inside one 30 s window) before running commands.
 - TKT-004's `scripts/piano-brief` will exercise the same skill headlessly.
 
+### 2026-10-09 — deferred real-data grounding (after TKT-002 / TKT-008)
+
+Re-ran the TKT-001 verification now that the `practice_*` tools exist, with
+`com.midi-sink.sessionizer` paused (`launchctl bootout`) so the SHA-256 check is
+meaningful.
+
+- Commands: `/skill:piano-tutor`, `/daily-brief`, `/drill-plan`,
+  `/deep-review 41fe1b54d8e45a3ab16c64fa2c2ffe13`, `/avoidance-audit` via
+  `scripts/piano-pi --print`.
+- All exited 0. Outputs cite `rebuild_status.rebuild_id`, separate Tier A facts
+  from Tier B/C hypotheses, carry confidence values, and respect the zero
+  placeholder and `attempt_kind` caveats.
+- `shasum -a 256 data/practice.sqlite3` was identical before and after the run
+  (`e7873c9b…`); the sessionizer was restored by an `EXIT` trap.
+- Defect found: `tutor/prompts/deep-review.md` used `${1:?...}`, which Pi prompt
+  templates do not substitute (docs list only `${1:-default}`), so the session
+  id arrived literal. Fixed to `${1:-the most recent session}` and
+  `argument-hint: "[session-id]"`. Re-ran `/deep-review 41fe1b54d8e45a3ab16c64fa2c2ffe13`:
+  substitution confirmed (no `${1` left in output) and the checksum was again
+  identical (`c65e52b1…`).
+
