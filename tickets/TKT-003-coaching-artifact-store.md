@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Epic | [EPIC-001](EPIC-piano-tutor.md) |
-| Status | ready |
+| Status | done |
 | Depends on | — |
 | Blocks | [TKT-004](TKT-004-scheduled-daily-brief.md), [TKT-006](TKT-006-closed-loop-drill-tracking.md) |
 | Suggested order | 1 (parallel with TKT-001 and TKT-002) |
@@ -204,4 +204,41 @@ uv run pytest
 
 ## Work log
 
-<!-- Agents: append dated entries here. -->
+### 2026-10-09 — TKT-003 coaching artifact store
+
+Added `src/tutor/store.py`:
+
+- Separate, validated SQLite store for coaching state at
+  `data/coaching/coaching.sqlite3` (override `--db` / `MIDI_SINK_COACHING_DB`).
+  No foreign keys into `practice.sqlite3`; all ids opaque `TEXT`.
+- Schema and API: `init_store` (idempotent), `validate_coaching_store`,
+  `record_run`, `record_brief` (supersede by `practice_date`),
+  `create_drill`, `open_drills`, `record_observation`, `close_drill`,
+  `export_store` (deterministic JSON). Every write is one transaction.
+- Trust enforcement: analyzer metrics cannot be stored as `fact`; a metric
+  observation requires `confidence`; `source='user'` self-reports are always
+  allowed. `met_success` is restricted to `{0,1}`.
+- CLI: `--init`, `--validate`, `--export PATH`.
+
+Also added `docs/tutor-coaching-store.md`, `tests/test_tutor_store.py`, and
+`data/coaching/` to `.gitignore` (the ignore change also carries pre-existing
+`launchd/`, `docs/design-docs`, and `out/` local-artifact entries).
+
+Commands run and results:
+
+```
+uv run pytest tests/test_tutor_store.py -q                                 # 12 passed
+uv run python -m src.tutor.store --db /tmp/coaching-test.sqlite3 --init    # schema_version 1
+uv run python -m src.tutor.store --db /tmp/coaching-test.sqlite3 --init    # idempotent
+uv run python -m src.tutor.store --db /tmp/coaching-test.sqlite3 --validate # valid
+uv run python -m src.tutor.store --db /tmp/coaching-test.sqlite3 --export /tmp/coaching-test.json
+git check-ignore -v data/coaching/coaching.sqlite3                         # .gitignore:28 data/coaching/
+uv run pytest -q                                                           # 136 passed
+```
+
+Notes / follow-ups:
+
+- TKT-004 (daily brief) and TKT-006 (drill recheck) build on this store.
+- Re-running a brief overwrites the prior body; export first if an audit trail
+  is needed.
+

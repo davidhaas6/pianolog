@@ -22,3 +22,7 @@ data/logs/*
 data/sessions/*
 docs/local/
 data/*.tmp
+launchd/
+docs/design-docs
+out/
+data/coaching/
