@@ -3,22 +3,33 @@
 `midi-sink` is a small local-first data pipeline:
 
 ```text
-capture path                              rebuild path
-------------                              ------------
 MIDI device
    |
    v
 RtMidi callback -> in-memory queue -> daily JSONL files
                                            |
                                            v
-                           sessionizer rebuild -> SQLite analytics DB
+                           normalize sessions / notes / events
                                            |
                                            v
-                           analyzer -> phrase / tempo derivations
+                           build rollups + phrase / tempo analysis
                                            |
                                            v
-                                 database validation
+                              write candidate SQLite database
+                                           |
+                                           v
+                              validate -> publish SQLite
+                                           |
+                                           v
+                                        Datasette
+                                       /         \
+                                      v           v
+                             Practice Calendar  Session Explorer
 ```
+
+This document focuses on backend boundaries and guarantees. See the
+[practice system overview](practice-system-overview.md) for the three-project
+workflow, frontend contracts, playback/export behavior, and deployment details.
 
 ## Design rule
 
@@ -49,7 +60,14 @@ The capture side does not decide sessions, notes, or analytics. It records obser
 11. `tempo_windows` — local tempo/steadiness measurements inside attempts
 12. `daily_practice_quality` — daily quality rollups built from phrase analysis
 
-`rebuild(input_path, db_path, session_gap_sec)` performs the full JSONL → SQLite refresh. Rebuilds replace derived rows in place; schema creation is idempotent.
+`rebuild(input_path, db_path, session_gap_sec)` performs the full JSONL → SQLite
+refresh. It writes normalized data, rollups, analysis, and provenance to a
+separate candidate database, validates that candidate, then publishes it. Failed
+candidate creation or validation leaves the previously published database intact
+and cleans up candidate files. Schema creation is idempotent.
+
+Each rebuild loads and sorts the full discovered event corpus. Watch mode repeats
+that full rebuild; it does not incrementally tail new events.
 
 ## Data contract
 
@@ -77,7 +95,37 @@ rebuild_sources -> rebuild_status
 
 `source_line_count` means non-empty JSONL lines attempted as event rows. Blank lines are ignored; malformed non-empty rows are counted in `skipped_invalid_event_count`.
 
-Calendar rollups use `America/New_York`. Daily rows include zero-practice days from the first practice date through the rebuild date, so streaks and tracked-day totals are explicit rather than inferred.
+Sessions split when the gap between consecutive events is strictly greater than
+the configured threshold, five minutes by default. All accepted MIDI events
+contribute to session bounds. Midnight, capture-file boundaries, and recorder-ID
+changes do not independently split sessions. Session duration is the time from
+first to last event, including pauses within that interval; it is not a measure
+of continuous playing time.
+
+Calendar rollups use `America/New_York` and attribute the entire session to its
+start date, including sessions crossing midnight. Daily rows include
+zero-practice days from the first practice date through the rebuild date, so
+streaks and tracked-day totals are explicit rather than inferred. Weeks start
+Monday. The current streak can end yesterday when today has no practice yet.
+
+## Analysis scope
+
+`src/analyzer/analyzer.py` derives the versioned `tempo-v1` analysis from
+normalized notes during the rebuild. It groups nearby onsets, segments attempts
+using pause and local-pulse heuristics, and estimates tempo and steadiness within
+onset windows. These are timing heuristics, not score-based accuracy assessments
+or reliable identification of named pieces.
+
+Daily active time sums attempt durations; scorable time sums durations of
+attempts with tempo windows. Both differ from raw session time. The quality
+fields `productive_repetition_count`, `stuck_repetition_count`, `drill_time_sec`,
+and `run_time_sec` currently contain zero placeholders, not implemented
+classifications.
+
+The separate [score-guided phrase-map prototype](phrase-map-prototype.md) reads
+normalized practice notes and reference MIDI without writing to the production
+database. Its matching and human-review workflow is experimental and is not
+part of the production rebuild.
 
 ## Validation boundary
 
@@ -99,9 +147,13 @@ An empty rebuild is valid when the schema is complete and the summary is the exp
 
 - Run capture continuously with `uv run src/daemon.py`.
 - Rebuild analytics on demand or in watch mode with `uv run python src/sessionizer/sessionizer.py ...`.
-- Build metadata into the candidate database and validate it before any future publishing or serving step trusts a rebuilt database.
-- Once validated, publish into the existing SQLite file when one already exists so long-running readers such as Datasette stay attached to the current artifact instead of an orphaned pre-rebuild inode.
+- Watch mode waits `--interval-sec` seconds after each completed rebuild (30 by default), then rebuilds again. Capture, rebuilding, and Datasette serving are separate processes.
+- The rebuild validates its candidate before publication. For the first publication, it renames the candidate to the destination. If the published database already exists, it uses SQLite's backup API to copy into that existing file so long-running readers such as Datasette stay attached to current data instead of an orphaned pre-rebuild inode.
+- Datasette exposes the published tables and SQL queries to read-only browser consumers. The calendar reads daily, weekly, and lifetime rollups; the explorer loads days, sessions, notes, and raw events as needed. Browser-saved segments do not write back to this database.
 - Keep generated recordings and SQLite outputs out of source control; they are runtime data, not source.
+
+See [launchd-services.md](launchd-services.md) for the macOS service lifecycle,
+resource ownership checks, logs, and recovery procedures.
 
 ## Extension points
 
