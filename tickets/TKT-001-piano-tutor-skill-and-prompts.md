@@ -311,3 +311,48 @@ meaningful.
   substitution confirmed (no `${1` left in output) and the checksum was again
   identical (`c65e52b1…`).
 
+
+### 2026-10-10 — legibility follow-up (post-done revision)
+
+A live tutor session surfaced the gap this ticket left open. Asked about a
+practice day, the tutor produced a *correct but unusable* table of metrics; the
+owner's reply was: "most of them really mean nothing to me. like what is the
+steadiness number, why do i care." The skill was rigorous about trust (tiers,
+confidence) and silent about legibility, so its rules rewarded exactly that
+output. This is a defect in TKT-001, not in the model.
+
+Revision, committed in the `piano-tutor` repo as `faa338d`:
+
+- New `tutor/skills/piano-tutor/references/plain-language.md` — a translation
+  contract (**meaning → consequence → number**), per-metric "how to say it out
+  loud / why the player cares" glosses, illustrative felt bands, and a
+  drop-it-if-you-cannot-explain-it rule.
+- Wired through `SKILL.md` ("say it in music, not in statistics"),
+  `references/schema.md`, `references/pedagogy.md` (new worked example), and
+  `tutor/prompts/daily-brief.md`.
+
+Verification performed:
+
+- **Formula accuracy.** Every formula in the reference matches
+  `src/analyzer/analyzer.py` (`tempo-v1`): `steadiness = 1/(1 + 12·norm_var +
+  hesitation)` (line 127), `confidence = min(1, gaps/7)` (128), hesitation
+  `gap > 1.5·beat and residual > 20%` (116), `estimated_bpm = 60/beat_period`
+  (130), `rush_drag_slope` sign (122).
+- **Distribution claims.** Against `data/practice.sqlite3`:
+  `tempo_windows` with `confidence >= 0.9` → n=160,059, min 0.11, max 1.00,
+  mean 0.547 (exact); hesitation is 0 for all 58,239 windows with steadiness
+  ≥ 0.6 (exact); `notes` velocity → n=327,611, mean 64.3, 60.1% in 60–79, 3.8%
+  < 40, 1.2% > 89 (exact).
+- **End-to-end.** Ran `piano-tutor/scripts/piano-pi --print "How has my playing
+  been this week? …"`. Output led with meaning ("the playing has stopped locking
+  into the pulse"), named one bottleneck and one focus, labelled every Tier B
+  claim with illustrative bands, correctly translated `estimated_bpm` as an
+  attack rate with the note-value caveat, and used none of the zero
+  placeholders. It also applied the new rebuild-vs-analyzer freshness check.
+- **Grounding.** The headline numbers were independently confirmed in SQL:
+  mean `steadiness_score` 0.592 → 0.517, mean attack rate 141.3 → 139.3, share
+  ≥ 0.65 40.5% → 28.2%, 10 sessions / 5 days / 7,482.6 s / 13,140 notes.
+
+`data/practice.sqlite3` was read-only throughout. No analyzer, sessionizer, or
+capture code changed. Follow-up not covered here: whether felt bands should ever
+be calibrated, and the deferred TKT-004 automation.

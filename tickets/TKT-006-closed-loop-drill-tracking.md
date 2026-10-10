@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Epic | [EPIC-001](EPIC-piano-tutor.md) |
-| Status | ready |
+| Status | blocked — [TKT-004](TKT-004-scheduled-daily-brief.md) is deferred (2026-10-10) |
 | Depends on | [TKT-003](TKT-003-coaching-artifact-store.md), [TKT-004](TKT-004-scheduled-daily-brief.md) |
 | Blocks | [TKT-007](TKT-007-tutor-docs-and-agents-contract.md) |
 | Suggested order | 3 |

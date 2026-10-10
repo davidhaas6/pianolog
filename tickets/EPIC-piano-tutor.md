@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | ready |
+| Status | in-progress — Level 0/1 done; TKT-004 deferred 2026-10-10 |
 | Created | 2026-10-09 |
 | Depends on | — (additive; does not alter the capture or rebuild paths) |
 | Tickets | TKT-000 … TKT-008 |
@@ -149,17 +149,21 @@ These are hard rules for anything Pi says or writes:
 
 ## Ticket map
 
-| Ticket | Title | Level | Depends on | Delivers |
-| --- | --- | --- | --- | --- |
-| [TKT-000](TKT-000-scaffold-piano-tutor-workspace.md) | Scaffold the `piano-tutor` workspace | 0 | — | `piano-tutor` repo, launchers, layout |
-| [TKT-001](TKT-001-piano-tutor-skill-and-prompts.md) | Piano tutor skill and prompt templates | 0 | TKT-000 | `piano-tutor/tutor/skills/`, `tutor/prompts/` |
-| [TKT-002](TKT-002-read-only-practice-tools.md) | Read-only practice data tools | 1 | — | `src/tutor/` query/stats/compare CLI |
-| [TKT-003](TKT-003-coaching-artifact-store.md) | Coaching artifact store | 1 | — | `src/tutor/store.py`, `data/coaching/` |
-| [TKT-008](TKT-008-pi-adapter-and-mode-isolation.md) | Pi tool adapter and mode isolation | 1 | TKT-000, TKT-002 | `piano-tutor/tutor/extensions/`, guard |
-| [TKT-004](TKT-004-scheduled-daily-brief.md) | Scheduled daily coaching brief | 2 | TKT-001, TKT-003, TKT-008 | `src/tutor/daily_brief.py`, launchd job |
-| [TKT-005](TKT-005-score-aware-coaching.md) | Score-aware coaching via phrase_map **(optional)** | 3 | TKT-002, TKT-003, TKT-008 | `src/tutor/score_aware.py`, passage progress tool |
-| [TKT-006](TKT-006-closed-loop-drill-tracking.md) | Closed-loop drill tracking and recheck | 3 | TKT-003, TKT-004 | `src/tutor/drills.py`, assign/review tools |
-| [TKT-007](TKT-007-tutor-docs-and-agents-contract.md) | Tutor docs and AGENTS contract | 3 | all | both `AGENTS.md`, `README.md`, `docs/tutor-*.md`, guardrail tests |
+| Ticket | Title | Level | Status | Depends on | Delivers |
+| --- | --- | --- | --- | --- | --- |
+| [TKT-000](TKT-000-scaffold-piano-tutor-workspace.md) | Scaffold the `piano-tutor` workspace | 0 | done | — | `piano-tutor` repo, launchers, layout |
+| [TKT-001](TKT-001-piano-tutor-skill-and-prompts.md) | Piano tutor skill and prompt templates | 0 | done | TKT-000 | `piano-tutor/tutor/skills/`, `tutor/prompts/` |
+| [TKT-002](TKT-002-read-only-practice-tools.md) | Read-only practice data tools | 1 | done | — | `src/tutor/` query/stats/compare CLI |
+| [TKT-003](TKT-003-coaching-artifact-store.md) | Coaching artifact store | 1 | done | — | `src/tutor/store.py`, `data/coaching/` |
+| [TKT-008](TKT-008-pi-adapter-and-mode-isolation.md) | Pi tool adapter and mode isolation | 1 | done | TKT-000, TKT-002 | `piano-tutor/tutor/extensions/`, guard |
+| [TKT-004](TKT-004-scheduled-daily-brief.md) | Scheduled daily coaching brief | 2 | **deferred** | TKT-001, TKT-003, TKT-008 | `src/tutor/daily_brief.py`, launchd job |
+| [TKT-005](TKT-005-score-aware-coaching.md) | Score-aware coaching via phrase_map **(optional)** | 3 | backlog | TKT-002, TKT-003, TKT-008 | `src/tutor/score_aware.py`, passage progress tool |
+| [TKT-006](TKT-006-closed-loop-drill-tracking.md) | Closed-loop drill tracking and recheck | 3 | blocked | TKT-003, TKT-004 | `src/tutor/drills.py`, assign/review tools |
+| [TKT-007](TKT-007-tutor-docs-and-agents-contract.md) | Tutor docs and AGENTS contract | 3 | blocked | all | both `AGENTS.md`, `README.md`, `docs/tutor-*.md`, guardrail tests |
+
+Status snapshot (2026-10-10): **5 done, 1 deferred, 1 backlog, 2 blocked.**
+The epic's reasoning layer is functional but unproven in use; see the deferral
+note below before starting new tickets.
 
 ## Recommended execution order
 
@@ -171,13 +175,17 @@ threads exist: the **code thread** (`midi-sink`) and the **surface thread**
 TKT-000 ──┬─► TKT-001 ────────────────┐
           └─► TKT-008 ◄── TKT-002 ────┤
                         │             ├─► TKT-004 ──► TKT-006 ──┐
-TKT-003 ────────────────┴─────────────┘                         ├─► TKT-007
+TKT-003 ────────────────┴─────────────┘         (deferred)      ├─► TKT-007
                         │                                       │
 TKT-002 ──► TKT-005 ─ ─ ┴ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┘  (TKT-005 optional)
 ```
 
 Suggested sequence: **TKT-000 → TKT-001 → TKT-003 → TKT-002 → TKT-008 → TKT-004
 → TKT-006 → TKT-005 → TKT-007**.
+
+That sequence is now paused at TKT-004; see the deferral note below. The
+remaining executable order is: land the TKT-001 legibility follow-up, then
+optionally TKT-005 after the `phrase_map` human gate.
 
 - TKT-000 first: it creates the workspace the surface tickets write into.
 - TKT-001 (skill) and TKT-002/TKT-003 (code) can be done in any order once
@@ -190,6 +198,30 @@ Suggested sequence: **TKT-000 → TKT-001 → TKT-003 → TKT-002 → TKT-008 �
   anything else.
 - TKT-006 needs TKT-003 and TKT-004; TKT-005 enriches it but is not required.
 - TKT-007 comes last and documents both repos.
+
+### Deferral note — 2026-10-10
+
+TKT-004 was `ready` and fully unblocked but was deferred by the owner. A
+scheduled daily brief is more automation on top of a tutoring layer whose advice
+is not yet landing in practice: an interactive session produced a correct but
+illegible table of metrics, and the owner's response was "most of them really
+mean nothing to me." Adding a fourth launchd job would not fix that.
+
+What this changes in the graph:
+
+- TKT-006 and TKT-007 are `blocked`; the epic's Level 2/3 work is parked.
+- The remaining substantive option is **TKT-005**, which is still gated on the
+  `phrase_map` human gate (`data/phrase-map-prototype/gate-scores.json` does not
+  exist, so the gate has never been run). It may now be the better next step,
+  because naming real passages is what makes coaching actionable — but it needs
+  ~40–60 manual labels first and remains optional.
+- No ticket may be reordered around the deferral without updating this note.
+
+The active work item between now and any resumption is **TKT-001 follow-up**:
+landing and validating the "translate before you quantify" skill revision
+(`piano-tutor/tutor/skills/piano-tutor/references/plain-language.md`). That is
+what makes the existing tutor usable, and it is a prerequisite for judging
+whether any of the deferred automation is worth building.
 
 ### Where a ticket's files land
 

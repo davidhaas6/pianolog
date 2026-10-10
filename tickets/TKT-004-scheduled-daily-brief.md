@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Epic | [EPIC-001](EPIC-piano-tutor.md) |
-| Status | ready |
+| Status | backlog (deferred 2026-10-10 — owner does not want a scheduled brief until the tutor's advice quality improves) |
 | Depends on | [TKT-001](TKT-001-piano-tutor-skill-and-prompts.md), [TKT-003](TKT-003-coaching-artifact-store.md), [TKT-008](TKT-008-pi-adapter-and-mode-isolation.md) |
 | Blocks | [TKT-006](TKT-006-closed-loop-drill-tracking.md) |
 | Suggested order | 2 |
@@ -206,4 +206,20 @@ launchctl print gui/$(id -u)/com.midi-sink.tutor
 
 ## Work log
 
-<!-- Agents: append dated entries here. -->
+### 2026-10-10 — deferred by owner
+
+TKT-004 was `ready` with all dependencies done, but the owner deferred it:
+a scheduled headless brief adds automation on top of a tutoring layer whose
+advice is not yet landing. Rationale recorded in the epic ticket map.
+
+Consequences recorded:
+
+- [TKT-006](TKT-006-closed-loop-drill-tracking.md) and
+  [TKT-007](TKT-007-tutor-docs-and-agents-contract.md) are now `blocked`.
+- `src/tutor/daily_brief.py`, `scripts/tutor-daily-brief`, and
+  `launchd/com.midi-sink.tutor.plist` were **not** created; the fourth launchd
+  agent does not exist.
+- No code, tests, or docs in this ticket changed. This entry is status only.
+
+Resume trigger: the tutor's responses are judged musically useful in an
+interactive session, at which point revisit this ticket as written.

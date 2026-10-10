@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Epic | [EPIC-001](EPIC-piano-tutor.md) |
-| Status | ready |
+| Status | blocked — cannot land until [TKT-004](TKT-004-scheduled-daily-brief.md) / [TKT-006](TKT-006-closed-loop-drill-tracking.md) resolve (2026-10-10) |
 | Depends on | TKT-000 … TKT-008 |
 | Blocks | — |
 | Suggested order | 4 (last) |
