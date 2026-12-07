@@ -31,3 +31,6 @@ data/coaching/
 data/repertoire.sqlite3.lock
 data/repertoire.sqlite3-wal
 data/repertoire.sqlite3-shm
+data/practice.sqlite3-journal
+data/practice.sqlite3-wal
+data/practice.sqlite3-shm
