@@ -52,16 +52,22 @@ def load_practice_streams(
     by_session: dict[str, list[sqlite3.Row]] = defaultdict(list)
     for row in rows:
         by_session[row["session_id"]].append(row)
+    return [
+        stream for session_id, rows in sorted(by_session.items())
+        for stream in session_streams(session_id, rows, onset_window_sec, min_onsets, max_onsets, overlap)
+    ]
+
+
+def session_streams(session_id, rows, onset_window_sec=0.06, min_onsets=6, max_onsets=160, overlap=24):
     streams: list[PracticeStream] = []
     stride = max(1, max_onsets - overlap)
-    for session_id, session_rows in sorted(by_session.items()):
-        tokens = _group_notes(session_rows, onset_window_sec)
-        for start in range(0, len(tokens), stride):
-            chunk = tokens[start : start + max_onsets]
-            if len(chunk) < min_onsets:
-                continue
-            chunk_id = stable_id("practice-stream", session_id, start, len(chunk), chunk[0].position, chunk[-1].position)
-            streams.append(PracticeStream(chunk_id, session_id, chunk[0].position, chunk[-1].position, chunk))
-            if start + max_onsets >= len(tokens):
-                break
+    tokens = _group_notes(rows, onset_window_sec)
+    for start in range(0, len(tokens), stride):
+        chunk = tokens[start : start + max_onsets]
+        if len(chunk) < min_onsets:
+            continue
+        chunk_id = stable_id("practice-stream", session_id, start, len(chunk), chunk[0].position, chunk[-1].position)
+        streams.append(PracticeStream(chunk_id, session_id, chunk[0].position, chunk[-1].position, chunk))
+        if start + max_onsets >= len(tokens):
+            break
     return streams
