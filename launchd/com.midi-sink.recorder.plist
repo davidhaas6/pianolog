@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.midi-sink.recorder</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/ops/projects/midi-sink/.venv/bin/python</string>
+        <string>/Users/ops/projects/midi-sink/src/daemon.py</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/ops/projects/midi-sink</string>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>ExitTimeOut</key>
+    <integer>30</integer>
+    <key>StandardOutPath</key>
+    <string>/Users/ops/projects/midi-sink/data/logs/recorder.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/ops/projects/midi-sink/data/logs/recorder.error.log</string>
+</dict>
+</plist>

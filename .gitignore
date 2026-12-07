@@ -6,6 +6,7 @@ dist/
 wheels/
 *.egg-info
 .vscode
+.pi
 
 # Virtual environments
 .venv
@@ -22,7 +23,11 @@ data/logs/*
 data/sessions/*
 docs/local/
 data/*.tmp
-launchd/
+launchd/*
+!launchd/com.midi-sink.*.plist
 docs/design-docs
 out/
 data/coaching/
+data/repertoire.sqlite3.lock
+data/repertoire.sqlite3-wal
+data/repertoire.sqlite3-shm

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.midi-sink.datasette</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/ops/projects/midi-sink/.venv/bin/datasette</string>
+        <string>serve</string>
+        <string>/Users/ops/projects/midi-sink/data/practice.sqlite3</string>
+        <string>/Users/ops/projects/midi-sink/data/repertoire.sqlite3</string>
+        <string>--host</string>
+        <string>0.0.0.0</string>
+        <string>--port</string>
+        <string>8001</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/ops/projects/midi-sink</string>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>ExitTimeOut</key>
+    <integer>30</integer>
+    <key>StandardOutPath</key>
+    <string>/Users/ops/projects/midi-sink/data/logs/datasette.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/ops/projects/midi-sink/data/logs/datasette.error.log</string>
+</dict>
+</plist>
