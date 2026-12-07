@@ -141,7 +141,7 @@ On initial publication the candidate is renamed into place. When a published fil
 
 Its reference import uses one-indexed MIDI channels 3/4 as left/right hands, retains channel 5 as separate melody evidence, and preserves absolute pitch. Matching uses session-length note chunks rather than assuming production `phrase_attempts` are ground truth. Commands include `import`, `match`, `benchmark`, and `gate`. See [phrase-map-prototype.md](phrase-map-prototype.md) for command examples and the human evaluation gate before production promotion.
 
-At inspection, `src/analyzer/scales.py` was an **untracked local script**, separate from the production analyzer. It reads completed notes from a hard-coded local database, detects scale interval patterns, and calculates timing statistics. It imports NumPy and pretty_midi, neither declared in the project's current dependency manifest. Treat it as local experimental work, not an installed or integrated production capability. Existing unrelated `.gitignore` changes and an untracked `docs/sqlite-api-guide.md` were also present and were preserved.
+At inspection, `src/analyzer/scales.py` was an **untracked local script**, separate from the production analyzer. It reads completed notes from a hard-coded local database, detects scale interval patterns, and calculates timing statistics. It imports NumPy and pretty_midi, neither declared in the project's current dependency manifest. Treat it as local experimental work, not an installed or integrated production capability.
 
 ## 4. `cozy-pixel-practice-calendar`: habit and progress view
 
