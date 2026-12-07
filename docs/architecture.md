@@ -27,6 +27,8 @@ RtMidi callback -> in-memory queue -> daily JSONL files
                              Practice Calendar  Session Explorer
 ```
 
+A second path starts at the published `practice.sqlite3`. The nightly repertoire job snapshots eligible sessions and normalized notes, releases the source database, and matches against the reference MIDI corpus. It publishes candidates and credited spans to `repertoire.sqlite3` in one transaction. Datasette serves both files, including the `monthly_top_song` view for calendar readers. [Nightly repertoire matching](nightly-repertoire.md)
+
 This document focuses on backend boundaries and guarantees. See the
 [practice system overview](practice-system-overview.md) for the three-project
 workflow, frontend contracts, playback/export behavior, and deployment details.

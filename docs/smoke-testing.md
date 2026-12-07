@@ -89,12 +89,16 @@ cp launchd/com.midi-sink.*.plist "$HOME/Library/LaunchAgents/"
 plutil -lint "$HOME/Library/LaunchAgents/"com.midi-sink.*.plist
 launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.sessionizer.plist"
 uv run python -c 'import sqlite3; from src.sessionizer import validate_database; conn = sqlite3.connect("data/practice.sqlite3"); validate_database(conn); conn.close()'
+uv run python -m src.repertoire.nightly
 launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.datasette.plist"
 launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.recorder.plist"
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.repertoire.plist"
 ./scripts/status-services
 ```
 
-Confirm that all three services are `running`, each resource owner PID matches
+Verify the nightly schedule with `launchctl print gui/$(id -u)/com.midi-sink.repertoire` and fetch `http://127.0.0.1:8001/repertoire/monthly_top_song.json`. The scheduled job can be idle between runs.
+
+Confirm that all three persistent services are `running`, each resource owner PID matches
 its launchd PID, the database is valid, and Datasette is healthy at
 `http://127.0.0.1:8001/`.
 

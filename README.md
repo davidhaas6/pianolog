@@ -36,16 +36,16 @@ To rebuild the practice database from captured sessions:
 uv run python src/sessionizer/sessionizer.py --input data/sessions --db data/practice.sqlite3
 ```
 
-To serve the resulting dataset locally with Datasette:
+To serve practice history and monthly repertoire rankings manually, run the matcher with the reference MIDI files in `data/faber-adult-2-midi/`, then start Datasette:
 
 ```bash
-uv run datasette serve data/practice.sqlite3 --host 127.0.0.1 --port 8001
+uv run python -m src.repertoire.nightly
+uv run datasette serve data/practice.sqlite3 data/repertoire.sqlite3 --host 127.0.0.1 --port 8001
 ```
 
 ## Run local services
 
-For a persistent local setup, install the three per-user LaunchAgents. The log
-directory must exist before they are loaded:
+For a fresh installation, complete the [first repertoire backfill](docs/nightly-repertoire.md#running-the-job) before loading Datasette. Install the four per-user LaunchAgents from the repository root:
 
 ```bash
 mkdir -p data/logs "$HOME/Library/LaunchAgents"
@@ -54,11 +54,11 @@ plutil -lint "$HOME/Library/LaunchAgents/"com.midi-sink.*.plist
 launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.sessionizer.plist"
 launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.datasette.plist"
 launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.recorder.plist"
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.repertoire.plist"
 ```
 
 These jobs run in the active `ops` macOS GUI login domain. An SSH-only login
-does not create that domain. `KeepAlive` makes launchd restart a worker after
-every exit while its job remains loaded.
+does not create that domain. The recorder, sessionizer, and Datasette use `KeepAlive`. Datasette serves the last published rankings as soon as it starts. Login registers the repertoire schedule. The matcher runs at 03:15 local time and exits after publication.
 
 Use the dashboard to compare launchd's process IDs with the resources each
 worker is supposed to own:

@@ -233,14 +233,17 @@ uv sync
 uv run src/daemon.py
 uv run python src/sessionizer/sessionizer.py --input data/sessions --db data/practice.sqlite3
 uv run python src/sessionizer/sessionizer.py --watch --interval-sec 30
-uv run datasette serve data/practice.sqlite3 --host 127.0.0.1 --port 8001
+uv run python -m src.repertoire.nightly
+uv run datasette serve data/practice.sqlite3 data/repertoire.sqlite3 --host 127.0.0.1 --port 8001
 ./scripts/status-services
 uv run pytest
 ```
 
 The recorder, watch worker and Datasette are separate long-running processes; the commands above are alternatives/individual process entry points, not a single sequential startup script. Avoid starting a manual duplicate of a loaded service.
 
-The checked-in LaunchAgents are `com.midi-sink.recorder`, `com.midi-sink.sessionizer` and `com.midi-sink.datasette`. They use absolute `/Users/ops/projects/midi-sink` paths and `.venv` executables. The sessionizer waits 30 seconds after each rebuild. Datasette's plist binds `0.0.0.0:8001`, whereas the manual command above binds loopback. `KeepAlive` restarts exited workers while loaded; lifecycle control belongs to `launchctl`. These are macOS GUI-login-domain user jobs, not system-wide boot daemons. Logs live under `data/logs/`.
+After a reboot, log in to the DAVLAB desktop as `ops`. The installed recorder, sessionizer and Datasette agents start in that GUI session. Datasette serves both published databases on port 8001 immediately. The fourth agent, `com.midi-sink.repertoire`, registers a 03:15 local schedule and exits after each matching run. Logs live under `data/logs/`. [LaunchAgent guide](launchd-services.md)
+
+`./scripts/status-services` checks the three persistent processes. To check the nightly schedule, use `launchctl print "gui/$(id -u)/com.midi-sink.repertoire"`. To check the last publication, query `repertoire_runs`. [Run ledger and rollout](nightly-repertoire.md#running-the-job)
 
 See [launchd-services.md](launchd-services.md), [debugging.md](debugging.md), and [smoke-testing.md](smoke-testing.md) for installation, shutdown, ownership, logging and recovery procedures. The status utility checks resource ownership as well as job state; a PID or existing lock file alone is insufficient evidence of health.
 
@@ -262,7 +265,7 @@ The explorer documentation describes Caddy serving static files and proxying Dat
 /practice/*    -> Datasette table endpoints
 ```
 
-These routes avoid browser cross-origin/mixed-content problems in an HTTPS deployment. Actual Caddy configuration was not inspected. The explorer README's sample static root uses `midi-session-explorer/dist`, while the inspected checkout is named `session-explorer`; verify the real deployment path before reusing that sample. The calendar's direct HTTP source defaults likewise require appropriate browser access or deployment overrides.
+These routes avoid browser cross-origin/mixed-content problems in an HTTPS deployment. The calendar needs its own `/repertoire/*` proxy on `piano.home.arpa` to fetch monthly rankings. [Calendar route and smoke checks](nightly-repertoire.md#davlab-rollout) The explorer README's sample static root uses `midi-session-explorer/dist`, while the inspected checkout is named `session-explorer`; verify the real deployment path before reusing that sample. The calendar's direct HTTP source defaults likewise require appropriate browser access or deployment overrides.
 
 Freshness has multiple layers: capture queue persistence, rebuild duration plus watch delay, Datasette visibility, then frontend fetching. The calendar adds a 30-second polling interval; the explorer loads on navigation/startup and caches exported raw events. Neither is a live MIDI monitor.
 
@@ -279,7 +282,7 @@ Freshness has multiple layers: capture queue persistence, rebuild duration plus 
 | Calendar-to-explorer navigation | `sessionsBaseUrl` and explorer URL handling | Day format, actual origin, session identity |
 | Explorer timing or export issue | `playback.ts`, `timeline.ts`, `exporters.ts`, controller hooks | Absolute/session/segment coordinates, clipping, queued-note cancellation, controller omission |
 | Saved passage missing | `segments.ts`, saved-segment controller | Browser origin/storage and original session ID; no backend synchronization |
-| Score recognition | `src/phrase_map/` and prototype document | Experimental status, read-only practice DB, human evaluation before promotion |
+| Monthly repertoire rankings | `src/repertoire/`, `src/phrase_map/` and [nightly repertoire](nightly-repertoire.md) | Check the latest publication, candidate evidence, and credited spans in `repertoire.sqlite3` |
 
 Read each repository's `AGENTS.md` before editing. Keep capture, normalization, analysis, validation and serving separate. Do not manually modify generated SQLite to add durable knowledge: rebuilds regenerate it. Do not commit recordings, databases, caches, local environment files or browser storage dumps. Preserve existing local/untracked work.
 

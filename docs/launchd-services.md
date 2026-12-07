@@ -1,16 +1,16 @@
 # MIDI Sink LaunchAgents
 
-MIDI Sink runs three direct child processes of the per-user macOS `launchd`
-instance:
+The per-user macOS `launchd` instance manages three persistent services and one scheduled job.
 
 | Label | Work | Owned resource | Shutdown allowance |
 | --- | --- | --- | --- |
 | `com.midi-sink.recorder` | MIDI capture to JSONL | exclusive flock on `data/daemon.lock` | 30 seconds |
 | `com.midi-sink.sessionizer` | JSONL rebuild and analysis watch loop | exact sessionizer command | 120 seconds |
 | `com.midi-sink.datasette` | LAN HTTP server | TCP listener on `0.0.0.0:8001` | 30 seconds |
+| `com.midi-sink.repertoire` | Nightly matching at 03:15 local time | exclusive flock on `data/repertoire.sqlite3.lock` during each run | launchd default |
 
 The checked-in plists run absolute `.venv` executables with this repository as
-their working directory. `KeepAlive=true` means every exit—including a clean
+their working directory. For the three persistent services, `KeepAlive=true` means every exit—including a clean
 exit or `SIGKILL`—is followed by a restart after launchd throttling. A job stops
 restarting only when it is unloaded with `bootout`.
 
@@ -26,10 +26,11 @@ plutil -lint "$HOME/Library/LaunchAgents/"com.midi-sink.*.plist
 launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.sessionizer.plist"
 launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.datasette.plist"
 launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.recorder.plist"
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.midi-sink.repertoire.plist"
 ```
 
 An SSH-only login is not a GUI login and cannot be assumed to have this domain.
-Once installed, the jobs load again when `ops` logs into macOS.
+Once installed, the jobs load again when `ops` logs into macOS. Datasette serves the existing repertoire database immediately. Loading the repertoire agent registers its nightly schedule. For first-time setup, backfill before loading Datasette. [Repertoire rollout](nightly-repertoire.md#davlab-rollout)
 
 ## Locks and process identity
 
